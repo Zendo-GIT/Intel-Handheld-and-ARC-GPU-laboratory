@@ -2,7 +2,7 @@
 
 ## Supported MSI Claw families
 
-Version 2.3.0 supports these exact internal-panel families:
+Version 3.0.0 supports these exact internal-panel families:
 
 | Handheld family | Exact panel | Native mode | Physical EDID SHA-256 |
 |---|---|---:|---|
@@ -48,7 +48,7 @@ the collected driver state cannot establish safely.
   192 Hz and every 30 Hz-floor overclock remain unvalidated. All such outcomes
   are treated only as silicon-lottery possibilities.
 - A1M Core Ultra 5 and Ultra 7 diagnostics and a Claw 7 AI+ report established
-  the shared TMA2027 telemetry behavior. Their 2.3.0 policy is exact-EDID
+  the shared TMA2027 telemetry behavior. Their 3.0.0 policy is exact-EDID
   constrained; high-refresh experiments remain unvalidated on those models.
 
 ## A1M / Claw 7 AI+ Intel telemetry anomaly
@@ -60,7 +60,7 @@ managed profile loaded. In both cases, the active profile query independently
 returns the real custom 30–120 or official 48–120 range. The direct Intel
 D3DKMT interface continues to expose the physical 48–120 range.
 
-Version 2.3.0 recognizes a halved telemetry floor only when all applicable
+Version 3.0.0 recognizes a halved telemetry floor only when all applicable
 conditions are true:
 
 - panel key is the exact A1M / Claw 7 AI+ Tianma definition;
@@ -86,7 +86,7 @@ Collected A1M drivers can return this otherwise unusual combination:
 - `RECOMMENDED` reports success but reads back as CUSTOM;
 - `EXCELLENT` is rejected by the kernel driver with `0x40000017`.
 
-Version 2.3.0 can preserve that exact OEM state as the original baseline
+Version 3.0.0 can preserve that exact OEM state as the original baseline
 without calling either rejected setter, but only for the 30–120 installer and
 only when Windows is already at native **1920×1080, 120 Hz**. The exact panel
 hash, zero-padding shape, timing values, telemetry class, direct interface,
@@ -120,10 +120,25 @@ range, backup identity or status result.
 
 ## Upgrade from an older ClawLab VRR release
 
-Version 2.3.0 deliberately refuses any managed state recorded by 2.2.1 or an
-older release, including the same nominal range. Use that older release's
-`RECOVERY\RESTORE_ORIGINAL_VRR.bat`, restart Windows, then install 2.3.0 from a
-newly extracted folder. Do not use Factory Reset for a normal upgrade.
+Version 3.0.0 can upgrade the exact same stable or fully confirmed experimental
+profile in place from a published ClawLab state from 1.0.0 through 2.3.0 when
+that source release actually shipped the requested profile. Run the matching
+3.0.0 installer (`30–120 → 30–120`, `48–120 → 48–120`, or an exact experimental
+reinstall such as `30–144 → 30–144`). The migration is not based
+on a version string alone: the panel, physical/custom EDID, Intel range,
+historical record schema and original Intel backup must all agree. The converter
+then writes current metadata and refreshes VRR/LFC persistence, diagnostics and
+the Cursor Refresh Helper while preserving the original Intel values.
+
+Releases 1.0.0 and 1.0.1 predate `managed-mode.json`; they are accepted only
+while their exact same stable Intel profile is still active. Releases predating
+the LFC component are accepted only while both Intel factory low/high-FPS flags
+are still enabled and no foreign LFC state exists. A confirmed experimental
+reinstall additionally requires exact `EXCELLENT` range, custom EDID and clean
+trial-state proof and does not repeat the overclock trial. A different profile,
+pending/unconfirmed/failed trial, unknown release, unsupported historical mode,
+or incomplete/corrupt evidence requires verified Restore and restart. Do not use
+Factory Reset for a normal upgrade.
 
 ## Mandatory CRU cleanup
 
@@ -158,16 +173,19 @@ ClawLab therefore requires exactly one active Intel Arc Sync output.
 
 - Run `CHECK_STATUS.bat` after every Intel driver update.
 - A driver update can reset Intel profiles or recreate Intel Graphics Software
-  startup. For a stable profile, reinstall only that exact same profile when
-  status requests repair. The panel, physical EDID, managed mode and both
-  original backups must still match; only a narrowly recognized standard-profile
-  reset or missing managed task/payload is repairable, and failure preserves the
-  backups. For an experimental profile, restore first, complete the restart and
-  run a new guarded trial.
+  startup. Reinstall only the exact same profile when status requests repair.
+  The panel, physical/custom EDID, managed mode, Intel range and both original
+  backups must still match. Stable modes may accept a narrowly recognized
+  standard-profile reset; an experimental mode requires its exact confirmed
+  `EXCELLENT` range. Missing managed task/payload state may be rebuilt and a
+  failure preserves the backups. Different or unverified states require Restore.
+- Stable installation, migration and startup reapplication explicitly select
+  120 Hz in Windows. A confirmed experimental profile explicitly selects its
+  own 144/165/180/192 Hz maximum at confirmation and every reapplication.
 - If the managed VRR range and Intel LFC correction remain healthy and only
   `CursorRefreshHelper` or `DesktopHelperHealth` requires attention, run
   `UPDATE_CURSOR_REFRESH_ENGINE.bat`. This maintenance path preserves the
-  current verified 2.3.0 profile—including 30–120—and does not require Restore,
+  current verified 3.0.0 profile—including 30–120—and does not require Restore,
   profile reinstallation, an overclock retest or a Windows restart.
 - Before the final requested restart, `*_PENDING_RESTART`,
   `READY_AT_NEXT_SIGN_IN` and `LfcFixActive: False` can be normal transitional
@@ -176,9 +194,18 @@ ClawLab therefore requires exactly one active Intel Arc Sync output.
   separates physical range, ControlLib telemetry and selected active profile.
 - A custom EDID needs a restart before the driver loads it.
 - 30 Hz is below MSI's official floor and may flicker on an individual panel.
+- Very slight brightness flicker can also accompany rapid VRR cadence changes
+  even when neither 30 nor 48 Hz is the direct cause. Runtime schema 5 suppresses
+  non-Steam focus wakes while the cursor is hidden and reports
+  `SuppressedDesktopActivityEvents` so helper-driven transitions can be
+  distinguished from panel/game behavior.
 - 144/165/180/192 Hz are display overclocks and can fail despite an identical EDID.
 - Disabling Intel's low/high-FPS solutions removes traditional refresh
   multiplication below the selected profile floor.
+- Special K's `LFC xN` text is a VBlank/FPS ratio observation, not direct Intel
+  solution-flag readback. An x2 report at 33 FPS is relevant evidence but must
+  be reproduced across a stable 32–35 FPS band after helper warm-up, with
+  Special K off and on, before it is attributed to the Intel LFC component.
 - The tool cannot force a game to present through a VRR-capable swap chain.
 - The native cursor engine affects normal non-elevated desktop composition
   only; an elevated always-on-top window can cover its 2×2 surface without

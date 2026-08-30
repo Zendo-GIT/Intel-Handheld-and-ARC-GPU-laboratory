@@ -14,14 +14,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$fixVersion = '2.3.0'
+$fixVersion = '3.0.0'
 $stateRoot = Join-Path $env:LOCALAPPDATA 'ClawLab\Intel-Arc-Sync-Full-Range'
 $managedModePath = Join-Path $stateRoot 'managed-mode.json'
 $customEdidStatePath = Join-Path $stateRoot 'experimental-edid.json'
 $originalProfilePath = Join-Path $stateRoot 'original-profile.json'
 $trialStatePath = Join-Path $stateRoot 'experimental-overclock-trial.json'
 $confirmationErrorPath = Join-Path $stateRoot 'experimental-confirmation-last-error.txt'
-$protectedRuntimeRoot = Join-Path $env:ProgramData 'ClawLab-VRR-Privileged\2.3.0'
+$protectedRuntimeRoot = Join-Path $env:ProgramData 'ClawLab-VRR-Privileged\3.0.0'
 $installedTrialPath = Join-Path $protectedRuntimeRoot 'Experimental-Overclock-VRR-Trial.ps1'
 $installedTrialLauncherPath = Join-Path $protectedRuntimeRoot 'ClawLab-Experimental-Trial-Startup.vbs'
 $installedVrrToolPath = Join-Path $protectedRuntimeRoot 'MSI-Claw-VRR-Fix.ps1'

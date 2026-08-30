@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Version 2.3.0 separates nine responsibilities:
+Version 3.0.0 separates nine responsibilities:
 
 1. `MSI-Claw-VRR-Fix.ps1` validates hardware, generates exact EDID variants,
    selects Intel Arc Sync profiles, manages Windows refresh and owns the
@@ -14,7 +14,8 @@ Version 2.3.0 separates nine responsibilities:
 4. `Experimental-Overclock-VRR-Trial.ps1` schedules and executes the protected,
    user-started, visibly animated 30-second display-overclock trial.
 5. `ClawLab-Cursor-Refresh-Helper.exe` raises normal desktop composition from
-   the VRR floor only in response to visible raw-mouse movement.
+   the VRR floor during autonomous sign-in warm-up and in response to visible
+   mouse, foreground-window or UI-focus events.
 6. `Scheduled-Task-Persistence.ps1` owns exact Task Scheduler COM readback,
    semantic validation, bounded registration and verified removal.
 7. `ClawLab-VRR-Transaction.ps1` coordinates public mutable actions across one
@@ -201,18 +202,22 @@ eight confirmed experimental profiles and both stable profiles.
 required artifacts agree. `Test-ClawLabProfileTransitionAllowed` implements:
 
 ```text
-CLEAN/NONE                       -> requested mode allowed
-CONSISTENT + current 2.3.0 + same stable mode -> guarded in-place repair
-CONSISTENT + any experimental mode             -> Restore before a new trial
-older managed FixVersion -> OLDER_VERSION_RESTORE_REQUIRED
-anything else                    -> RESTORE_ORIGINAL_VRR required
+CLEAN/NONE                                      -> requested mode allowed
+CONSISTENT + current 3.0.0 + exact same mode    -> guarded in-place repair
+verified historical + exact mode shipped then  -> schema migration + repair
+confirmed experimental + exact same mode       -> repair; no repeated trial
+pending/unconfirmed/failed experimental trial  -> Restore required
+unknown/unverified historical state             -> Restore required
+anything else                                   -> RESTORE_ORIGINAL_VRR required
 ```
 
-The core transition policy can recognize an exact same experimental mode, but
-the public 2.3.0 coordinator deliberately does not reuse a previously confirmed
-trial. It requires Restore so that each overclock installation receives a new
-warning, timed test and explicit confirmation. A stable repair retains its
-pre-existing original backups; if joint VRR/LFC verification fails, ClawLab
+The core transition policy and public 3.0.0 coordinator recognize an exact same
+fully confirmed experimental mode. The repair path requires the exact Intel
+`EXCELLENT` range, active custom EDID hash, panel identity, original VRR/LFC
+backups, a source release that shipped the mode and no remaining trial artifact.
+Because the exact profile is already confirmed, it refreshes current components
+without scheduling a second overclock trial. Stable and experimental repair
+retain their pre-existing original backups; if joint VRR/LFC verification fails, ClawLab
 marks recovery required instead of consuming those backups as compensation.
 The public repair path additionally requires the exact current panel, physical
 EDID, managed mode and both backups. It can rebuild missing managed task/payload
@@ -262,6 +267,17 @@ All stable and experimental profiles receive the same LFC patch. TMA2027 uses
 the exact-panel direct-range exception described above; CSW0801 still requires
 the direct interface to report the selected range exactly.
 
+External overlay labels are retained only as correlation evidence. At Special K
+commit `d158176`, its control panel computes mean presented FPS, measures VBlank
+frequency, and emits `LFC xN` when VBlank is greater than `1.08 × FPS`; `N` is
+the rounded VBlank/FPS ratio. The implementation is visible in
+[`src/control_panel.cpp`](https://github.com/SpecialKO/SpecialK/blob/d1581762991342cd3a9b8cba57fd379545cb2b1c/src/control_panel.cpp#L5382-L5427).
+This does not query Intel's low/high-FPS solution flags and cannot attribute the
+higher VBlank rate to the driver by itself. A 33 FPS / x2 report therefore
+requires a controlled 32–35 FPS comparison with Special K off/on after helper
+warm-up, direct Intel readback and runtime-state correlation before the global
+LFC implementation may be changed.
+
 ## Startup ordering and external tools
 
 ClawLab stores and verifies Intel Graphics Software's signed startup identity,
@@ -286,9 +302,9 @@ A dedicated limited-user logon task executes the installed Cursor Refresh
 Engine directly with no PowerShell, WMI or Intel Control Library dependency.
 The trigger has zero delay and Task Scheduler priority 2 (`AboveNormal`), rather
 than the priority-7 `BelowNormal` default. The executable reasserts the same
-priority on itself but remains non-elevated. The process waits internally for
-the interactive shell and DWM composition,
-creates its native swap chain and begins a bounded 30-second warm-up. This early
+priority on itself but remains non-elevated. The process waits only for DWM
+composition for at most 1.5 seconds and does not require a classic Explorer
+shell, creates its native swap chain and begins a bounded 60-second warm-up. This early
 desktop action does not satisfy the terminal transaction. The coordinated path
 applies and verifies VRR, applies and verifies LFC, then sets a named auto-reset
 resynchronization event. The existing process recreates its DXGI swap chain in
@@ -304,20 +320,55 @@ not a dependency; absent installations skip the optional startup wait.
 
 The primary C#/.NET Framework engine creates a non-activating 2×2 native Win32
 window at the extreme lower-right corner and a D3D11/DXGI flip-sequential swap
-chain. Before every `Present(1, 0)`, it clears the current backbuffer to one of
+chain. Before every `Present(0, 0)`, it clears the current backbuffer to one of
 two opaque black/near-black values through `ID3D11DeviceContext`, ensuring the
 2×2 content really changes without becoming visibly distracting. It registers
 generic-desktop mouse Raw Input with `RIDEV_INPUTSINK` and does not allocate a
-native packet buffer per event. Presentations continue for
-1.5 seconds after the latest visible mouse packet. Hidden cursors suppress the
-tail, so controller/game use naturally reaches idle without inspecting a
-profile manager or game process.
+native packet buffer per event. It also registers out-of-context foreground and
+UI-focus WinEvent notifications. Outside the exact Steam hold, those events
+wake the 1.5-second presentation tail only while the system cursor is visible;
+hidden controller-only focus changes are counted and suppressed. On a
+foreground-change event only, the helper resolves the owner of
+that HWND. If its exact process name is `steam` or `steamwebhelper`, presentation
+remains active while Steam owns foreground; the next foreground change releases
+the hold before a game or other application runs. It never enumerates games or
+background processes. While the hold is active, each presentation compares only
+the current foreground HWND with the tracked Steam HWND, so a missed WinEvent or
+an abruptly closed Steam window cannot leave the hold latched. Hidden mouse
+packets are also counted but ignored; neither hidden event class can cancel an
+active startup or resync interval.
 
-After the bounded sign-in warm-up or mouse tail expires, the engine performs no
-presentation and calls `MsgWaitForMultipleObjectsEx` with an infinite timeout
-over native messages plus named Shutdown/Resync events. This is deep idle: no
-polling loop, timer-resolution request, periodic profile write or continuous
-animation. Resync recreates only the swap chain and never changes VRR/EDID/LFC.
+Sync interval 0 prevents the helper from pacing itself against the panel's
+current low VRR scan cadence. An `IndependentFramePacer` reads
+`ExpectedMaximumHz` from the managed-mode record, validates a whole-number
+60–360 Hz target, and falls back to current desktop refresh then 120 Hz only if
+that record cannot be read. A Windows high-resolution waitable timer paces the
+active loop without changing process-wide timer resolution; ordinary waitable-
+timer and hybrid sleep/spin fallbacks remain available. Runtime schema 5 binds
+the exact target/source/backend and sync interval to status verification, so a
+stable profile must report 120 while an experimental profile must report its
+own 144/165/180/192 ceiling.
+
+After the bounded sign-in warm-up or desktop-event tail expires, and provided
+Steam does not own the foreground window, the engine performs no presentation
+and calls `MsgWaitForMultipleObjectsEx` with an infinite timeout over native
+messages plus named Shutdown/Resync events. This is deep idle: no polling loop,
+timer-resolution request, periodic profile write or continuous animation.
+Resync recreates only the swap chain and never changes VRR/EDID/LFC.
+
+The engine's contract ends at DWM-composed desktop surfaces. Independent Flip
+allows an application swap chain to bypass DWM, and MPO can place it on a
+separate hardware plane. A reference PresentMon boot trace measured the ClawLab
+surface at about 119.5 Hz before Steam started. The first
+`steamwebhelper.exe` swap chain nevertheless used Hardware Composed Independent
+Flip at about 60 Hz for roughly six seconds, then Steam created its final
+Composed Flip surface at 116–120 Hz. Cursor bursts, minimize/restore pulses,
+application compatibility flags and Chromium composition switches did not
+shorten that phase. ClawLab therefore records
+`PresentationScope=DWM_COMPOSED_DESKTOP_SURFACES` and
+`IndependentFlipPolicy=APPLICATION_OWNED_NO_OVERRIDE` instead of shipping a
+global MPO change, synthetic input or launcher-specific window manipulation.
+This phase is an application-owned presentation handoff, not a delayed helper.
 
 If native window, D3D11 or DXGI initialization throws, the same executable
 records the reason and falls back to the earlier WPF/DWM implementation. This
@@ -326,7 +377,7 @@ change the managed display profile. Status distinguishes native flip,
 compatibility presentation and WPF fallback states.
 
 `UPDATE_CURSOR_REFRESH_ENGINE.bat` is a separate maintenance transaction. It
-requires exact 2.3.0 managed-mode and Intel range consistency before elevation,
+requires exact 3.0.0 managed-mode and Intel range consistency before elevation,
 then updates only the executable/state record and dedicated task. Its result
 explicitly reports that profile, LFC and EDID were unchanged.
 

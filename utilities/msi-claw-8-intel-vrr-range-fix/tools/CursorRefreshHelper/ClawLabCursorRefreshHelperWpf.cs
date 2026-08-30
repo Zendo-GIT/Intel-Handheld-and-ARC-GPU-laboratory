@@ -13,8 +13,8 @@ using System.Windows.Threading;
 [assembly: AssemblyDescription("Event-driven MSI Claw desktop cursor refresh helper")]
 [assembly: AssemblyCompany("ClawLab")]
 [assembly: AssemblyProduct("MSI Claw Intel VRR Range Fix")]
-[assembly: AssemblyVersion("2.3.0.0")]
-[assembly: AssemblyFileVersion("2.3.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 namespace ClawLab.CursorRefresh
 {
@@ -59,7 +59,7 @@ namespace ClawLab.CursorRefresh
                 CursorRefreshControl.Initialize(testInstance);
                 try
                 {
-                    WaitForInteractiveDesktop();
+                    WaitForDesktopComposition();
                     try
                     {
                         int nativeResult = NativeDxgiRefreshEngine.Run(
@@ -75,6 +75,9 @@ namespace ClawLab.CursorRefresh
                             "WPF_FALLBACK",
                             nativeFailure.Message,
                             0,
+                            0,
+                            0,
+                            false,
                             0,
                             0,
                             0);
@@ -116,25 +119,22 @@ namespace ClawLab.CursorRefresh
             }
         }
 
-        internal static void WaitForInteractiveDesktop()
+        internal static void WaitForDesktopComposition()
         {
-            // The sign-in launcher intentionally starts this process before
-            // PowerShell/WMI. Do not create the DWM surface until the user's
-            // shell and desktop composition are actually ready, otherwise an
-            // early but still-running window can remain ineffective.
+            // Interactive logon already provides the correct user desktop.
+            // Gate only on DWM composition, and never wait for a classic
+            // Explorer shell: Xbox Full Screen Experience may intentionally
+            // expose no shell window during handheld startup.
             var timeout = Stopwatch.StartNew();
-            while (timeout.Elapsed < TimeSpan.FromSeconds(30))
+            while (timeout.Elapsed < TimeSpan.FromMilliseconds(1500))
             {
                 bool compositionEnabled;
                 int result = DwmIsCompositionEnabled(out compositionEnabled);
-                if (GetShellWindow() != IntPtr.Zero && result >= 0 && compositionEnabled)
+                if (result >= 0 && compositionEnabled)
                     return;
-                Thread.Sleep(100);
+                Thread.Sleep(25);
             }
         }
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetShellWindow();
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmIsCompositionEnabled(
@@ -144,6 +144,8 @@ namespace ClawLab.CursorRefresh
     internal sealed class RefreshSurface : Window
     {
         private const int WmInput = 0x00FF;
+        private const int WmClawLabDesktopActivity = 0x8051;
+        private const uint WinEventSystemForeground = 0x0003;
         private const int GwlExStyle = -20;
         private const long WsExTransparent = 0x00000020L;
         private const long WsExToolWindow = 0x00000080L;
@@ -152,7 +154,7 @@ namespace ClawLab.CursorRefresh
         private const int CursorShowing = 0x00000001;
 
         private static readonly long TailTicks = Stopwatch.Frequency * 1500L / 1000L;
-        private static readonly long StartupWarmupTicks = Stopwatch.Frequency * 30000L / 1000L;
+        private static readonly long StartupWarmupTicks = Stopwatch.Frequency * 60000L / 1000L;
         private static readonly Brush NearBlackBrush = CreateNearBlackBrush();
 
         private readonly DispatcherTimer animationTimer;
@@ -161,19 +163,26 @@ namespace ClawLab.CursorRefresh
         private readonly bool visibleTest;
         private readonly bool continuousTest;
         private readonly string nativeFailure;
+        private readonly int targetRefreshHz;
+        private readonly string targetRefreshSource;
         private long activityUntil;
         private bool toggle;
         private bool timerResolutionActive;
         private bool deepIdle;
-        private bool startupWarmupActive;
         private long rawInputEvents;
         private long animationTicks;
         private long suppressedInputEvents;
+        private long desktopActivityEvents;
+        private long suppressedDesktopActivityEvents;
+        private bool foregroundSteamHold;
+        private IntPtr foregroundSteamWindow;
+        private long foregroundSteamHoldTransitions;
         private long deepIdleEntries;
         private long timerResolutionAcquisitions;
         private long timerResolutionReleases;
         private long workingSetTrimAttempts;
         private HwndSource source;
+        private CursorRefreshControl.DesktopActivityHook desktopActivityHook;
 
         internal RefreshSurface(
             int testSeconds,
@@ -184,6 +193,19 @@ namespace ClawLab.CursorRefresh
             this.visibleTest = visibleTest;
             this.continuousTest = continuousTest;
             this.nativeFailure = nativeFailure ?? string.Empty;
+
+            int managedMaximum;
+            if (CursorRefreshControl.TryGetManagedMaximumRefreshHz(
+                out managedMaximum))
+            {
+                targetRefreshHz = managedMaximum;
+                targetRefreshSource = "MANAGED_PROFILE_EXPECTED_MAXIMUM";
+            }
+            else
+            {
+                targetRefreshHz = 120;
+                targetRefreshSource = "WPF_FALLBACK_DEFAULT_120";
+            }
 
             Title = "ClawLab Cursor Refresh Helper";
             Width = visibleTest ? 16 : 2;
@@ -205,7 +227,8 @@ namespace ClawLab.CursorRefresh
 
             animationTimer = new DispatcherTimer(DispatcherPriority.Render)
             {
-                Interval = TimeSpan.FromMilliseconds(8)
+                Interval = TimeSpan.FromMilliseconds(
+                    1000.0 / targetRefreshHz)
             };
             animationTimer.Tick += Animate;
 
@@ -247,13 +270,11 @@ namespace ClawLab.CursorRefresh
                 throw new InvalidOperationException("The WPF HWND source could not be created.");
             source.AddHook(WindowProcedure);
             RegisterForRawMouseInput(handle);
-            CursorRefreshControl.WriteRuntimeState(
-                "WPF_FALLBACK",
-                nativeFailure,
-                0,
-                0,
-                0,
-                0);
+            desktopActivityHook = new CursorRefreshControl.DesktopActivityHook(
+                handle,
+                WmClawLabDesktopActivity);
+            UpdateForegroundSteamHold(NativeMethods.GetForegroundWindow());
+            WriteRuntimeState();
             CursorRefreshControl.SignalReady();
             controlTimer.Start();
 
@@ -304,14 +325,32 @@ namespace ClawLab.CursorRefresh
                 if (!IsSystemCursorVisible())
                 {
                     suppressedInputEvents++;
-                    if (!startupWarmupActive && !continuousTest)
-                        EnterDeepIdle();
                     return IntPtr.Zero;
                 }
 
                 long mouseTailUntil = Stopwatch.GetTimestamp() + TailTicks;
                 if (mouseTailUntil > activityUntil)
                     activityUntil = mouseTailUntil;
+                ExitDeepIdle();
+                if (!animationTimer.IsEnabled)
+                {
+                    animationTimer.Start();
+                    Animate(this, EventArgs.Empty);
+                }
+            }
+            else if (message == WmClawLabDesktopActivity)
+            {
+                if (unchecked((uint)wParam.ToInt64()) == WinEventSystemForeground)
+                    UpdateForegroundSteamHold(lParam);
+                desktopActivityEvents++;
+                if (!foregroundSteamHold && !IsSystemCursorVisible())
+                {
+                    suppressedDesktopActivityEvents++;
+                    return IntPtr.Zero;
+                }
+                long desktopTailUntil = Stopwatch.GetTimestamp() + TailTicks;
+                if (desktopTailUntil > activityUntil)
+                    activityUntil = desktopTailUntil;
                 ExitDeepIdle();
                 if (!animationTimer.IsEnabled)
                 {
@@ -332,11 +371,74 @@ namespace ClawLab.CursorRefresh
                 (cursor.Flags & CursorShowing) != 0;
         }
 
+        private void UpdateForegroundSteamHold(IntPtr foregroundWindow)
+        {
+            bool requested = IsSteamClientWindow(foregroundWindow);
+            if (requested == foregroundSteamHold)
+            {
+                if (requested)
+                    foregroundSteamWindow = foregroundWindow;
+                return;
+            }
+
+            foregroundSteamHold = requested;
+            foregroundSteamWindow = requested ? foregroundWindow : IntPtr.Zero;
+            foregroundSteamHoldTransitions++;
+            if (foregroundSteamHold)
+            {
+                ExitDeepIdle();
+                if (!animationTimer.IsEnabled)
+                {
+                    animationTimer.Start();
+                    Animate(this, EventArgs.Empty);
+                }
+            }
+            WriteRuntimeState();
+        }
+
+        private static bool IsSteamClientWindow(IntPtr foregroundWindow)
+        {
+            if (foregroundWindow == IntPtr.Zero)
+                return false;
+
+            uint processId;
+            NativeMethods.GetWindowThreadProcessId(foregroundWindow, out processId);
+            if (processId == 0)
+                return false;
+
+            try
+            {
+                using (Process process = Process.GetProcessById((int)processId))
+                {
+                    string name = process.ProcessName;
+                    return string.Equals(
+                            name,
+                            "steamwebhelper",
+                            StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(
+                            name,
+                            "steam",
+                            StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void Animate(object sender, EventArgs e)
         {
-            if (!continuousTest && Stopwatch.GetTimestamp() > activityUntil)
+            if (foregroundSteamHold)
             {
-                startupWarmupActive = false;
+                IntPtr currentForeground = NativeMethods.GetForegroundWindow();
+                if (currentForeground != foregroundSteamWindow)
+                    UpdateForegroundSteamHold(currentForeground);
+            }
+
+            if (!continuousTest && !foregroundSteamHold &&
+                Stopwatch.GetTimestamp() > activityUntil)
+            {
                 EnterDeepIdle();
                 return;
             }
@@ -365,7 +467,6 @@ namespace ClawLab.CursorRefresh
 
         private void BeginStartupWarmup()
         {
-            startupWarmupActive = true;
             activityUntil = Stopwatch.GetTimestamp() + StartupWarmupTicks;
             ExitDeepIdle();
             if (!animationTimer.IsEnabled)
@@ -377,7 +478,6 @@ namespace ClawLab.CursorRefresh
 
         private void EnterDeepIdle()
         {
-            startupWarmupActive = false;
             animationTimer.Stop();
             activityUntil = 0;
             toggle = false;
@@ -411,6 +511,11 @@ namespace ClawLab.CursorRefresh
                 testTimer.Stop();
             if (source != null)
                 source.RemoveHook(WindowProcedure);
+            if (desktopActivityHook != null)
+            {
+                desktopActivityHook.Dispose();
+                desktopActivityHook = null;
+            }
             if (timerResolutionActive)
             {
                 NativeMethods.timeEndPeriod(1);
@@ -419,6 +524,28 @@ namespace ClawLab.CursorRefresh
             }
             if (testTimer != null || visibleTest || continuousTest)
                 WriteTestLog();
+        }
+
+        private void WriteRuntimeState()
+        {
+            CursorRefreshControl.WriteRuntimeState(
+                "WPF_FALLBACK",
+                nativeFailure,
+                rawInputEvents,
+                suppressedInputEvents,
+                desktopActivityEvents,
+                suppressedDesktopActivityEvents,
+                desktopActivityHook != null && desktopActivityHook.IsOperational,
+                foregroundSteamHold,
+                foregroundSteamHoldTransitions,
+                "INDEPENDENT_WPF_DISPATCHER_PACED",
+                targetRefreshHz,
+                "WPF_DISPATCHER_TIMER",
+                "NOT_APPLICABLE_WPF",
+                targetRefreshSource,
+                animationTicks,
+                0,
+                0);
         }
 
         private void RegisterForRawMouseInput(IntPtr handle)
@@ -465,6 +592,11 @@ namespace ClawLab.CursorRefresh
                     "RawInputEvents=" + rawInputEvents + Environment.NewLine +
                     "AnimationTicks=" + animationTicks + Environment.NewLine +
                     "SuppressedInputEvents=" + suppressedInputEvents + Environment.NewLine +
+                    "DesktopActivityEvents=" + desktopActivityEvents + Environment.NewLine +
+                    "SuppressedDesktopActivityEvents=" +
+                        suppressedDesktopActivityEvents + Environment.NewLine +
+                    "FrameCadenceTargetHz=" + targetRefreshHz + Environment.NewLine +
+                    "FrameCadenceTargetSource=" + targetRefreshSource + Environment.NewLine +
                     "DeepIdleEntries=" + deepIdleEntries + Environment.NewLine +
                     "TimerResolutionAcquisitions=" + timerResolutionAcquisitions + Environment.NewLine +
                     "TimerResolutionReleases=" + timerResolutionReleases + Environment.NewLine +
@@ -514,6 +646,14 @@ namespace ClawLab.CursorRefresh
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             internal static extern bool GetCursorInfo(ref CursorInfo cursorInfo);
+
+            [DllImport("user32.dll")]
+            internal static extern IntPtr GetForegroundWindow();
+
+            [DllImport("user32.dll")]
+            internal static extern uint GetWindowThreadProcessId(
+                IntPtr window,
+                out uint processId);
 
             [DllImport("winmm.dll")]
             internal static extern uint timeBeginPeriod(uint period);

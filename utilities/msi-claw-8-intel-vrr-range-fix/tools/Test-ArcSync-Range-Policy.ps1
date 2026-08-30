@@ -170,7 +170,7 @@ $repairable30 = @{
     TrialArtifactsAbsent = $true
     RecoveryClear = $true
 }
-Assert-Equal (Get-ClawLabStableProfileRepairDisposition @repairable30) `
+Assert-Equal (Get-ClawLabSameProfileRepairDisposition @repairable30) `
     'REPAIRABLE_SAME_MODE' `
     'An exact 30-120 managed identity with missing persistence was not classified as repairable.'
 $repairable48 = @{} + $repairable30
@@ -178,7 +178,7 @@ $repairable48.CurrentMode = 'OFFICIAL_48_120'
 $repairable48.CurrentState = 'CONSISTENT'
 $repairable48.DesiredMode = 'OFFICIAL_48_120'
 $repairable48.CurrentOverrideState = 'NONE'
-Assert-Equal (Get-ClawLabStableProfileRepairDisposition @repairable48) `
+Assert-Equal (Get-ClawLabSameProfileRepairDisposition @repairable48) `
     'REPAIRABLE_SAME_MODE' `
     'An exact backed 48-120 same-mode reapplication was not classified as repairable.'
 
@@ -190,19 +190,39 @@ foreach ($invalidRepair in @(
         @{ Name = 'missing LFC backup'; Property = 'LfcOriginalBackupVerified'; Value = $false },
         @{ Name = 'trial artifacts'; Property = 'TrialArtifactsAbsent'; Value = $false },
         @{ Name = 'recovery pending'; Property = 'RecoveryClear'; Value = $false },
-        @{ Name = 'unsupported guard'; Property = 'CurrentState'; Value = 'RESTORE_REQUIRED' }
+        @{ Name = 'unsupported guard'; Property = 'CurrentState'; Value = 'UNKNOWN_LEGACY_STATE' }
     )) {
     $arguments = @{} + $repairable30
     $arguments[$invalidRepair.Property] = $invalidRepair.Value
-    Assert-Equal (Get-ClawLabStableProfileRepairDisposition @arguments) `
+    Assert-Equal (Get-ClawLabSameProfileRepairDisposition @arguments) `
         'RESTORE_REQUIRED' "Unsafe same-mode repair was accepted: $($invalidRepair.Name)."
 }
-$experimentalRepair = @{} + $repairable30
-$experimentalRepair.CurrentMode = 'CLAWLAB_30_144'
-$experimentalRepair.DesiredMode = 'CLAWLAB_30_144'
-$experimentalRepair.CurrentOverrideState = 'CLAWLAB_30_144'
-Assert-Equal (Get-ClawLabStableProfileRepairDisposition @experimentalRepair) `
-    'RESTORE_REQUIRED' 'An experimental profile was admitted to the stable repair path.'
+foreach ($verifiedLegacyState in @(
+        'OLDER_VERSION_RESTORE_REQUIRED',
+        'LEGACY_MATCHING_OVERRIDE',
+        'RESTORE_REQUIRED'
+    )) {
+    $legacyArguments = @{} + $repairable30
+    $legacyArguments.CurrentState = $verifiedLegacyState
+    Assert-Equal (Get-ClawLabSameProfileRepairDisposition @legacyArguments) `
+        'REPAIRABLE_SAME_MODE' `
+        "A coordinator-verified historical same-profile state was rejected: $verifiedLegacyState."
+}
+foreach ($experimentalMode in @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180', 'CLAWLAB_48_192',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180', 'CLAWLAB_30_192'
+    )) {
+    $experimentalRepair = @{} + $repairable30
+    $experimentalRepair.CurrentMode = $experimentalMode
+    $experimentalRepair.DesiredMode = $experimentalMode
+    $experimentalRepair.CurrentOverrideState = $experimentalMode
+    Assert-Equal (Get-ClawLabSameProfileRepairDisposition @experimentalRepair) `
+        'REPAIRABLE_SAME_MODE' "A confirmed exact experimental profile was not repairable: $experimentalMode."
+
+    $experimentalRepair.TrialArtifactsAbsent = $false
+    Assert-Equal (Get-ClawLabSameProfileRepairDisposition @experimentalRepair) `
+        'RESTORE_REQUIRED' "A pending experimental trial was incorrectly repairable: $experimentalMode."
+}
 
 Assert-Equal `
     (Test-ClawLabFirstInstallProfileSafe -CurrentMode 'NONE' -CurrentState 'CLEAN' -ProfileId 1) `

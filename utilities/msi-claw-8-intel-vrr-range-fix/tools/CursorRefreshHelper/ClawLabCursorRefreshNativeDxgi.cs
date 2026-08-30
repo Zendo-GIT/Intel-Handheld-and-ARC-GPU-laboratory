@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace ClawLab.CursorRefresh
@@ -80,6 +82,48 @@ namespace ClawLab.CursorRefresh
             string engine,
             string fallbackReason,
             long rawInputEvents,
+            long suppressedMouseEvents,
+            long desktopActivityEvents,
+            bool desktopActivityHooksOperational,
+            long presentations,
+            long resynchronizations,
+            long occludedPresents)
+        {
+            WriteRuntimeState(
+                engine,
+                fallbackReason,
+                rawInputEvents,
+                suppressedMouseEvents,
+                desktopActivityEvents,
+                0,
+                desktopActivityHooksOperational,
+                false,
+                0,
+                "INDEPENDENT_WPF_DISPATCHER_PACED",
+                125,
+                "WPF_DISPATCHER_TIMER",
+                "NOT_APPLICABLE_WPF",
+                "WPF_FALLBACK_DEFAULT",
+                presentations,
+                resynchronizations,
+                occludedPresents);
+        }
+
+        internal static void WriteRuntimeState(
+            string engine,
+            string fallbackReason,
+            long rawInputEvents,
+            long suppressedMouseEvents,
+            long desktopActivityEvents,
+            long suppressedDesktopActivityEvents,
+            bool desktopActivityHooksOperational,
+            bool foregroundSteamHold,
+            long foregroundSteamHoldTransitions,
+            string frameCadence,
+            int frameCadenceTargetHz,
+            string framePacerBackend,
+            string presentSyncInterval,
+            string frameCadenceTargetSource,
             long presentations,
             long resynchronizations,
             long occludedPresents)
@@ -93,8 +137,8 @@ namespace ClawLab.CursorRefresh
                     "Cursor-Refresh-Helper");
                 Directory.CreateDirectory(root);
                 string content =
-                    "SchemaVersion=2" + Environment.NewLine +
-                    "FixVersion=2.3.0" + Environment.NewLine +
+                    "SchemaVersion=5" + Environment.NewLine +
+                    "FixVersion=3.0.0" + Environment.NewLine +
                     "Utc=" + DateTime.UtcNow.ToString("O") + Environment.NewLine +
                     "Engine=" + engine + Environment.NewLine +
                     "ProcessId=" + Process.GetCurrentProcess().Id + Environment.NewLine +
@@ -102,10 +146,36 @@ namespace ClawLab.CursorRefresh
                     "ProcessPriority=" + GetProcessPriority() + Environment.NewLine +
                     "FallbackReason=" + Sanitize(fallbackReason) + Environment.NewLine +
                     "RawInputEvents=" + rawInputEvents + Environment.NewLine +
+                    "SuppressedMouseEvents=" + suppressedMouseEvents + Environment.NewLine +
+                    "DesktopActivityEvents=" + desktopActivityEvents + Environment.NewLine +
+                    "SuppressedDesktopActivityEvents=" +
+                        suppressedDesktopActivityEvents + Environment.NewLine +
+                    "DesktopActivityHooks=" +
+                        (desktopActivityHooksOperational ? "FOREGROUND_AND_FOCUS" : "UNAVAILABLE") +
+                        Environment.NewLine +
+                    "ForegroundShellHold=STEAM_CLIENT_ONLY" + Environment.NewLine +
+                    "ForegroundSteamHoldActive=" + foregroundSteamHold + Environment.NewLine +
+                    "ForegroundSteamHoldTransitions=" + foregroundSteamHoldTransitions +
+                        Environment.NewLine +
+                    "ControllerHiddenPolicy=STEAM_HOLD_ONLY" + Environment.NewLine +
+                    "FrameCadence=" + Sanitize(frameCadence) + Environment.NewLine +
+                    "FrameCadenceTargetHz=" + frameCadenceTargetHz + Environment.NewLine +
+                    "FrameCadenceTargetSource=" + Sanitize(frameCadenceTargetSource) +
+                        Environment.NewLine +
+                    "FramePacerBackend=" + Sanitize(framePacerBackend) + Environment.NewLine +
+                    "PresentSyncInterval=" + Sanitize(presentSyncInterval) + Environment.NewLine +
                     "Presentations=" + presentations + Environment.NewLine +
                     "Resynchronizations=" + resynchronizations + Environment.NewLine +
                     "OccludedPresents=" + occludedPresents + Environment.NewLine +
                     "SurfaceContent=ALTERNATING_OPAQUE_NEAR_BLACK" +
+                        Environment.NewLine +
+                    "PresentationScope=DWM_COMPOSED_DESKTOP_SURFACES" +
+                        Environment.NewLine +
+                    "IndependentFlipPolicy=APPLICATION_OWNED_NO_OVERRIDE" +
+                        Environment.NewLine +
+                    "StartupGate=COMPOSITION_ONLY_MAX_1500_MS" +
+                        Environment.NewLine +
+                    "WakeSources=STARTUP_RESYNC_VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD" +
                         Environment.NewLine +
                     "IdleBehavior=KERNEL_EVENT_WAIT_NO_TIMER_RESOLUTION" +
                         Environment.NewLine;
@@ -120,6 +190,154 @@ namespace ClawLab.CursorRefresh
             catch
             {
                 // Runtime diagnostics must never make the helper fail.
+            }
+        }
+
+        internal static bool TryGetManagedMaximumRefreshHz(out int refreshHz)
+        {
+            refreshHz = 0;
+            try
+            {
+                string path = Path.Combine(
+                    Environment.GetFolderPath(
+                        Environment.SpecialFolder.LocalApplicationData),
+                    "ClawLab",
+                    "Intel-Arc-Sync-Full-Range",
+                    "managed-mode.json");
+                if (!File.Exists(path))
+                    return false;
+
+                string json = File.ReadAllText(path);
+                Match match = Regex.Match(
+                    json,
+                    "\\\"ExpectedMaximumHz\\\"\\s*:\\s*(?<value>[0-9]+(?:\\.[0-9]+)?)",
+                    RegexOptions.CultureInvariant);
+                double value;
+                if (!match.Success ||
+                    !Double.TryParse(
+                        match.Groups["value"].Value,
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out value))
+                    return false;
+
+                int rounded = (int)Math.Round(value);
+                if (rounded < 60 || rounded > 360 ||
+                    Math.Abs(value - rounded) > 0.1)
+                    return false;
+                refreshHz = rounded;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal sealed class DesktopActivityHook : IDisposable
+        {
+            private const uint EventSystemForeground = 0x0003;
+            private const uint EventObjectFocus = 0x8005;
+            private const uint WineventOutOfContext = 0x0000;
+            private const uint WineventSkipOwnProcess = 0x0002;
+
+            private readonly IntPtr targetWindow;
+            private readonly uint targetMessage;
+            private readonly WinEventProcedure procedure;
+            private IntPtr foregroundHook;
+            private IntPtr focusHook;
+
+            internal DesktopActivityHook(IntPtr targetWindow, uint targetMessage)
+            {
+                this.targetWindow = targetWindow;
+                this.targetMessage = targetMessage;
+                procedure = OnWinEvent;
+                foregroundHook = NativeMethods.SetWinEventHook(
+                    EventSystemForeground,
+                    EventSystemForeground,
+                    IntPtr.Zero,
+                    procedure,
+                    0,
+                    0,
+                    WineventOutOfContext | WineventSkipOwnProcess);
+                focusHook = NativeMethods.SetWinEventHook(
+                    EventObjectFocus,
+                    EventObjectFocus,
+                    IntPtr.Zero,
+                    procedure,
+                    0,
+                    0,
+                    WineventOutOfContext | WineventSkipOwnProcess);
+            }
+
+            internal bool IsOperational
+            {
+                get { return foregroundHook != IntPtr.Zero && focusHook != IntPtr.Zero; }
+            }
+
+            private void OnWinEvent(
+                IntPtr hook,
+                uint eventType,
+                IntPtr window,
+                int objectId,
+                int childId,
+                uint eventThread,
+                uint eventTime)
+            {
+                if (window != IntPtr.Zero && window != targetWindow)
+                    NativeMethods.PostMessage(
+                        targetWindow,
+                        targetMessage,
+                        new IntPtr(unchecked((int)eventType)),
+                        window);
+            }
+
+            public void Dispose()
+            {
+                if (foregroundHook != IntPtr.Zero)
+                {
+                    NativeMethods.UnhookWinEvent(foregroundHook);
+                    foregroundHook = IntPtr.Zero;
+                }
+                if (focusHook != IntPtr.Zero)
+                {
+                    NativeMethods.UnhookWinEvent(focusHook);
+                    focusHook = IntPtr.Zero;
+                }
+            }
+
+            private delegate void WinEventProcedure(
+                IntPtr hook,
+                uint eventType,
+                IntPtr window,
+                int objectId,
+                int childId,
+                uint eventThread,
+                uint eventTime);
+
+            private static class NativeMethods
+            {
+                [DllImport("user32.dll")]
+                internal static extern IntPtr SetWinEventHook(
+                    uint eventMin,
+                    uint eventMax,
+                    IntPtr eventHookModule,
+                    WinEventProcedure eventHook,
+                    uint processId,
+                    uint threadId,
+                    uint flags);
+
+                [DllImport("user32.dll")]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                internal static extern bool UnhookWinEvent(IntPtr eventHook);
+
+                [DllImport("user32.dll")]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                internal static extern bool PostMessage(
+                    IntPtr window,
+                    uint message,
+                    IntPtr wParam,
+                    IntPtr lParam);
             }
         }
 
@@ -169,6 +387,8 @@ namespace ClawLab.CursorRefresh
         private const int WmDisplayChange = 0x007E;
         private const int WmInput = 0x00FF;
         private const int WmDwmCompositionChanged = 0x031E;
+        private const uint WmClawLabDesktopActivity = 0x8051;
+        private const uint WinEventSystemForeground = 0x0003;
         private const int CursorShowing = 0x00000001;
         private const int RidevInputSink = 0x00000100;
         private const int SmCxScreen = 0;
@@ -194,7 +414,7 @@ namespace ClawLab.CursorRefresh
         private static readonly long TailTicks =
             Stopwatch.Frequency * 1500L / 1000L;
         private static readonly long StartupWarmupTicks =
-            Stopwatch.Frequency * 30000L / 1000L;
+            Stopwatch.Frequency * 60000L / 1000L;
 
         private static NativeDxgiRefreshEngine current;
 
@@ -208,10 +428,17 @@ namespace ClawLab.CursorRefresh
         private ushort windowClassAtom;
         private IntPtr window;
         private DxgiPresenter presenter;
+        private CursorRefreshControl.DesktopActivityHook desktopActivityHook;
         private long activityUntil;
         private bool stopRequested;
         private bool resyncRequested;
         private long rawInputEvents;
+        private long suppressedMouseEvents;
+        private long desktopActivityEvents;
+        private long suppressedDesktopActivityEvents;
+        private bool foregroundSteamHold;
+        private IntPtr foregroundSteamWindow;
+        private long foregroundSteamHoldTransitions;
         private long presentations;
         private long resynchronizations;
         private long occludedPresents;
@@ -278,8 +505,15 @@ namespace ClawLab.CursorRefresh
                 if (resyncRequested)
                     RecreatePresenterAndWarmup();
 
-                bool active = continuousTest ||
-                    Stopwatch.GetTimestamp() <= activityUntil;
+                if (foregroundSteamHold)
+                {
+                    IntPtr currentForeground = NativeMethods.GetForegroundWindow();
+                    if (currentForeground != foregroundSteamWindow)
+                        UpdateForegroundSteamHold(currentForeground);
+                }
+
+                bool active = continuousTest || foregroundSteamHold ||
+                    Stopwatch.GetTimestamp() <= Interlocked.Read(ref activityUntil);
                 if (active)
                 {
                     int result = presenter.Present();
@@ -398,6 +632,10 @@ namespace ClawLab.CursorRefresh
             NativeMethods.ShowWindow(window, SwShowNoActivate);
             ReassertWindowPosition();
             presenter = new DxgiPresenter(window, size, size);
+            desktopActivityHook = new CursorRefreshControl.DesktopActivityHook(
+                window,
+                WmClawLabDesktopActivity);
+            UpdateForegroundSteamHold(NativeMethods.GetForegroundWindow());
         }
 
         private void RecreatePresenterAndWarmup()
@@ -415,14 +653,44 @@ namespace ClawLab.CursorRefresh
 
         private void BeginWarmup()
         {
-            activityUntil = Stopwatch.GetTimestamp() + StartupWarmupTicks;
+            ExtendActivityUntil(Stopwatch.GetTimestamp() + StartupWarmupTicks);
         }
 
         private void ActivateMouseTail()
         {
-            long until = Stopwatch.GetTimestamp() + TailTicks;
-            if (until > activityUntil)
-                activityUntil = until;
+            ExtendActivityUntil(Stopwatch.GetTimestamp() + TailTicks);
+        }
+
+        private void ActivateDesktopTail()
+        {
+            desktopActivityEvents++;
+            // Foreground/focus notifications occur during controller-only
+            // navigation as well.  Waking the presenter for every hidden-
+            // cursor focus change can create avoidable min/max VRR transitions
+            // and subtle brightness flicker. Steam has its own exact continuous
+            // foreground hold, so every other hidden-cursor event is observed
+            // for diagnostics but deliberately suppressed.
+            if (!foregroundSteamHold && !IsSystemCursorVisible())
+            {
+                suppressedDesktopActivityEvents++;
+                return;
+            }
+            ExtendActivityUntil(Stopwatch.GetTimestamp() + TailTicks);
+        }
+
+        private void ExtendActivityUntil(long requestedUntil)
+        {
+            long observed = Interlocked.Read(ref activityUntil);
+            while (requestedUntil > observed)
+            {
+                long previous = Interlocked.CompareExchange(
+                    ref activityUntil,
+                    requestedUntil,
+                    observed);
+                if (previous == observed)
+                    return;
+                observed = previous;
+            }
         }
 
         private void ReassertWindowPosition()
@@ -466,8 +734,14 @@ namespace ClawLab.CursorRefresh
                 rawInputEvents++;
                 if (IsSystemCursorVisible())
                     ActivateMouseTail();
-                else if (!continuousTest)
-                    activityUntil = 0;
+                else
+                    suppressedMouseEvents++;
+            }
+            else if (message == WmClawLabDesktopActivity)
+            {
+                if (unchecked((uint)wParam.ToInt64()) == WinEventSystemForeground)
+                    UpdateForegroundSteamHold(lParam);
+                ActivateDesktopTail();
             }
             else if (message == WmDisplayChange ||
                      message == WmDwmCompositionChanged)
@@ -493,6 +767,55 @@ namespace ClawLab.CursorRefresh
             };
             return NativeMethods.GetCursorInfo(ref info) &&
                 (info.Flags & CursorShowing) != 0;
+        }
+
+        private void UpdateForegroundSteamHold(IntPtr foregroundWindow)
+        {
+            bool requested = IsSteamClientWindow(foregroundWindow);
+            if (requested == foregroundSteamHold)
+            {
+                if (requested)
+                    foregroundSteamWindow = foregroundWindow;
+                return;
+            }
+
+            foregroundSteamHold = requested;
+            foregroundSteamWindow = requested ? foregroundWindow : IntPtr.Zero;
+            foregroundSteamHoldTransitions++;
+            if (foregroundSteamHold)
+                ReassertWindowPosition();
+            WriteRuntimeState();
+        }
+
+        private static bool IsSteamClientWindow(IntPtr foregroundWindow)
+        {
+            if (foregroundWindow == IntPtr.Zero)
+                return false;
+
+            uint processId;
+            NativeMethods.GetWindowThreadProcessId(foregroundWindow, out processId);
+            if (processId == 0)
+                return false;
+
+            try
+            {
+                using (Process process = Process.GetProcessById((int)processId))
+                {
+                    string name = process.ProcessName;
+                    return string.Equals(
+                            name,
+                            "steamwebhelper",
+                            StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(
+                            name,
+                            "steam",
+                            StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void RegisterRawMouseInput(IntPtr handle)
@@ -535,6 +858,25 @@ namespace ClawLab.CursorRefresh
                     : presenter.PresentationModel,
                 string.Empty,
                 rawInputEvents,
+                suppressedMouseEvents,
+                desktopActivityEvents,
+                suppressedDesktopActivityEvents,
+                desktopActivityHook != null && desktopActivityHook.IsOperational,
+                foregroundSteamHold,
+                foregroundSteamHoldTransitions,
+                presenter == null
+                    ? "INITIALIZING"
+                    : presenter.FrameCadence,
+                presenter == null ? 0 : presenter.TargetRefreshHz,
+                presenter == null
+                    ? "INITIALIZING"
+                    : presenter.FramePacerBackend,
+                presenter == null
+                    ? "INITIALIZING"
+                    : presenter.PresentSyncInterval,
+                presenter == null
+                    ? "INITIALIZING"
+                    : presenter.FrameCadenceTargetSource,
                 presentations,
                 resynchronizations,
                 occludedPresents);
@@ -543,6 +885,11 @@ namespace ClawLab.CursorRefresh
         public void Dispose()
         {
             WriteRuntimeState();
+            if (desktopActivityHook != null)
+            {
+                desktopActivityHook.Dispose();
+                desktopActivityHook = null;
+            }
             if (presenter != null)
             {
                 presenter.Dispose();
@@ -588,6 +935,7 @@ namespace ClawLab.CursorRefresh
             private GCHandle nearBlackColorPin;
             private NativeMethods.PresentDelegate present;
             private NativeMethods.ClearRenderTargetViewDelegate clearRenderTargetView;
+            private IndependentFramePacer framePacer;
             private bool alternateFrame;
 
             internal DxgiPresenter(IntPtr window, int width, int height)
@@ -607,7 +955,8 @@ namespace ClawLab.CursorRefresh
                         DxgiSwapEffectSequential);
                     if (result < 0)
                         Marshal.ThrowExceptionForHR(result);
-                    PresentationModel = "NATIVE_WIN32_DXGI_SEQUENTIAL_FALLBACK";
+                    PresentationModel =
+                        "NATIVE_WIN32_DXGI_SEQUENTIAL_FALLBACK";
                 }
                 else
                 {
@@ -616,11 +965,12 @@ namespace ClawLab.CursorRefresh
 
                 try
                 {
+                    framePacer = new IndependentFramePacer();
                     InitializeFrameContentPipeline();
 
                     // Submit two genuinely different initial frames before
                     // signaling readiness. DWM can no longer coalesce the tiny
-                    // flip-model surface as unchanged content.
+                    // redirected surface as unchanged content.
                     Present();
                     Present();
                 }
@@ -632,6 +982,31 @@ namespace ClawLab.CursorRefresh
             }
 
             internal string PresentationModel { get; private set; }
+
+            internal string FrameCadence
+            {
+                get { return "INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM"; }
+            }
+
+            internal int TargetRefreshHz
+            {
+                get { return framePacer == null ? 0 : framePacer.TargetRefreshHz; }
+            }
+
+            internal string FramePacerBackend
+            {
+                get { return framePacer == null ? "UNAVAILABLE" : framePacer.Backend; }
+            }
+
+            internal string PresentSyncInterval
+            {
+                get { return "0"; }
+            }
+
+            internal string FrameCadenceTargetSource
+            {
+                get { return framePacer == null ? "UNAVAILABLE" : framePacer.TargetSource; }
+            }
 
             private void InitializeFrameContentPipeline()
             {
@@ -769,13 +1144,28 @@ namespace ClawLab.CursorRefresh
                     context,
                     renderTargetView,
                     alternateFrame ? nearBlackColor : blackColor);
-                return present(swapChain, 1, 0);
+                // SyncInterval 1 follows the panel's *current* scan cadence.
+                // On a VRR desktop that creates a feedback loop: once another
+                // surface lets the panel fall to its minimum, this presenter
+                // also slows to that minimum and can no longer request the
+                // configured maximum.  SyncInterval 0 keeps the flip queue
+                // independently supplied; DXGI/DWM still performs the actual
+                // output scheduling and bounds the queue.
+                int result = present(swapChain, 0, 0);
+                if (result >= 0 && framePacer != null)
+                    framePacer.WaitForNextFrame();
+                return result;
             }
 
             private void ReleaseInterfaces()
             {
                 present = null;
                 clearRenderTargetView = null;
+                if (framePacer != null)
+                {
+                    framePacer.Dispose();
+                    framePacer = null;
+                }
                 if (renderTargetView != IntPtr.Zero)
                 {
                     Marshal.Release(renderTargetView);
@@ -813,6 +1203,154 @@ namespace ClawLab.CursorRefresh
             public void Dispose()
             {
                 ReleaseInterfaces();
+            }
+
+            private sealed class IndependentFramePacer : IDisposable
+            {
+                private const uint CreateWaitableTimerHighResolution = 0x00000002;
+                private const uint TimerAllAccess = 0x001F0003;
+                private const uint Infinite = 0xFFFFFFFF;
+                private const int Vrefresh = 116;
+                private const int DefaultTargetHz = 120;
+
+                private readonly IntPtr timer;
+                private readonly long intervalTicks;
+                private long nextFrameTick;
+
+                internal IndependentFramePacer()
+                {
+                    string targetSource;
+                    int targetHz = GetTargetRefreshHz(out targetSource);
+                    TargetRefreshHz = targetHz;
+                    TargetSource = targetSource;
+                    intervalTicks = Math.Max(
+                        1L,
+                        (long)Math.Round(
+                            Stopwatch.Frequency / (double)targetHz));
+
+                    IntPtr created = IntPtr.Zero;
+                    try
+                    {
+                        created = NativeMethods.CreateWaitableTimerEx(
+                            IntPtr.Zero,
+                            null,
+                            CreateWaitableTimerHighResolution,
+                            TimerAllAccess);
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                        created = IntPtr.Zero;
+                    }
+                    if (created != IntPtr.Zero)
+                    {
+                        Backend = "HIGH_RES_WAITABLE_TIMER";
+                    }
+                    else
+                    {
+                        created = NativeMethods.CreateWaitableTimer(
+                            IntPtr.Zero,
+                            false,
+                            null);
+                        Backend = created != IntPtr.Zero
+                            ? "WAITABLE_TIMER"
+                            : "HYBRID_SLEEP_SPIN";
+                    }
+                    timer = created;
+                }
+
+                internal int TargetRefreshHz { get; private set; }
+                internal string TargetSource { get; private set; }
+                internal string Backend { get; private set; }
+
+                private static int GetTargetRefreshHz(out string targetSource)
+                {
+                    int managedMaximum;
+                    if (CursorRefreshControl.TryGetManagedMaximumRefreshHz(
+                        out managedMaximum))
+                    {
+                        targetSource = "MANAGED_PROFILE_EXPECTED_MAXIMUM";
+                        return managedMaximum;
+                    }
+
+                    IntPtr desktop = NativeMethods.GetDC(IntPtr.Zero);
+                    if (desktop == IntPtr.Zero)
+                    {
+                        targetSource = "DEFAULT_120";
+                        return DefaultTargetHz;
+                    }
+                    try
+                    {
+                        int refresh = NativeMethods.GetDeviceCaps(desktop, Vrefresh);
+                        if (refresh >= 60 && refresh <= 360)
+                        {
+                            targetSource = "CURRENT_DESKTOP_REFRESH";
+                            return refresh;
+                        }
+                        targetSource = "DEFAULT_120";
+                        return DefaultTargetHz;
+                    }
+                    finally
+                    {
+                        NativeMethods.ReleaseDC(IntPtr.Zero, desktop);
+                    }
+                }
+
+                internal void WaitForNextFrame()
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if (nextFrameTick == 0 ||
+                        now - nextFrameTick >= intervalTicks)
+                    {
+                        nextFrameTick = now + intervalTicks;
+                    }
+                    else
+                    {
+                        nextFrameTick += intervalTicks;
+                    }
+
+                    long remainingTicks = nextFrameTick - now;
+                    if (remainingTicks <= 0)
+                        return;
+
+                    if (timer != IntPtr.Zero)
+                    {
+                        long dueTime100Ns = -Math.Max(
+                            1L,
+                            (long)Math.Ceiling(
+                                remainingTicks * 10000000.0 /
+                                Stopwatch.Frequency));
+                        if (NativeMethods.SetWaitableTimer(
+                            timer,
+                            ref dueTime100Ns,
+                            0,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            false))
+                        {
+                            NativeMethods.WaitForSingleObject(timer, Infinite);
+                            return;
+                        }
+                    }
+
+                    // Compatibility fallback only. It does not request a
+                    // process-wide 1 ms timer resolution.
+                    while ((remainingTicks =
+                        nextFrameTick - Stopwatch.GetTimestamp()) > 0)
+                    {
+                        double remainingMs =
+                            remainingTicks * 1000.0 / Stopwatch.Frequency;
+                        if (remainingMs >= 2.0)
+                            Thread.Sleep(Math.Max(1, (int)remainingMs - 1));
+                        else
+                            Thread.SpinWait(64);
+                    }
+                }
+
+                public void Dispose()
+                {
+                    if (timer != IntPtr.Zero)
+                        NativeMethods.CloseHandle(timer);
+                }
             }
         }
 
@@ -1001,6 +1539,20 @@ namespace ClawLab.CursorRefresh
             internal static extern int GetSystemMetrics(int index);
 
             [DllImport("user32.dll")]
+            internal static extern IntPtr GetDC(IntPtr window);
+
+            [DllImport("user32.dll")]
+            internal static extern int ReleaseDC(IntPtr window, IntPtr deviceContext);
+
+            [DllImport("user32.dll")]
+            internal static extern IntPtr GetForegroundWindow();
+
+            [DllImport("user32.dll")]
+            internal static extern uint GetWindowThreadProcessId(
+                IntPtr window,
+                out uint processId);
+
+            [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             internal static extern bool PeekMessage(
                 out Message message,
@@ -1043,8 +1595,47 @@ namespace ClawLab.CursorRefresh
             [DllImport("gdi32.dll")]
             internal static extern IntPtr GetStockObject(int objectIndex);
 
+            [DllImport("gdi32.dll")]
+            internal static extern int GetDeviceCaps(
+                IntPtr deviceContext,
+                int index);
+
             [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
             internal static extern IntPtr GetModuleHandle(string moduleName);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
+                SetLastError = true)]
+            internal static extern IntPtr CreateWaitableTimerEx(
+                IntPtr timerAttributes,
+                string timerName,
+                uint flags,
+                uint desiredAccess);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode,
+                SetLastError = true)]
+            internal static extern IntPtr CreateWaitableTimer(
+                IntPtr timerAttributes,
+                [MarshalAs(UnmanagedType.Bool)] bool manualReset,
+                string timerName);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            internal static extern bool SetWaitableTimer(
+                IntPtr timer,
+                ref long dueTime,
+                int period,
+                IntPtr completionRoutine,
+                IntPtr completionArgument,
+                [MarshalAs(UnmanagedType.Bool)] bool resume);
+
+            [DllImport("kernel32.dll")]
+            internal static extern uint WaitForSingleObject(
+                IntPtr handle,
+                uint milliseconds);
+
+            [DllImport("kernel32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            internal static extern bool CloseHandle(IntPtr handle);
 
             [DllImport("d3d11.dll", CallingConvention = CallingConvention.StdCall)]
             internal static extern int D3D11CreateDeviceAndSwapChain(

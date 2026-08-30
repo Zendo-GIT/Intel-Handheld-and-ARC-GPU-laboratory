@@ -1,17 +1,58 @@
-MSI CLAW INTEL VRR RANGE FIX 2.3.0
+MSI CLAW INTEL VRR RANGE FIX 3.0.0
 =================================
+
+AUTHENTICITY
+------------
+Release 3.0.0 is intentionally unsigned. Verify the downloaded ZIP with the
+separate SHA-256 file published on the official GitHub release page. Once the
+first public 3.0.0 archive is published, it will not be silently replaced.
 
 SUPPORTED EXACT PANELS
 ----------------------
 - MSI Claw A1M / Claw 7 AI+: TMA2027 / TL070FVXS02-0, 1920x1080.
 - MSI Claw 8 AI+ / Claw 8 EX AI+: CSW0801 / PN8007QB1-2, 1920x1200.
 
+FULL SUPPORT DIAGNOSTIC
+-----------------------
+RUN_FULL_SUPPORT_DIAGNOSTIC.bat is required for a support request. It runs a
+localized Windows-origin/modification questionnaire, then a strictly read-only,
+offline and whitelisted system measurement. It does not inspect personal files
+or create a general software inventory.
+
+The questionnaire is context-sensitive. Official Microsoft/MSI sources are
+named automatically; stock Windows skips custom-build and technical-change
+questions. The tools-ever-used list is authoritative: omitting CRU or selecting
+None records CRU as not used without asking the same question again. Selecting
+CRU asks only whether reset-all.exe and the required restart were completed.
+Conflicting-tool questions appear only when relevant.
+Single-choice number keys are accepted immediately without Enter. Free text and
+the real multi-selection tool list still require Enter to finish the response.
+
+Reports are anonymized locally before a ZIP can be created. The PC becomes
+CLAW_<MODEL>_1, the user becomes USER_1, paths use environment tokens and
+SIDs/GUIDs use aliases. Passwords, tokens, product keys, serial numbers,
+e-mail/IP/MAC/Wi-Fi data, raw answer files and personal content are excluded.
+A fail-closed leak scan must pass. ClawLab never uploads the result; inspect the
+files and share the ZIP manually. CHECK_STATUS.bat remains the quick health
+check, but it does not replace the full support diagnostic.
+
+Identity fields are handled contextually, so a short OEM-style PC name cannot
+alter stable MSI source enums or product/tool labels in the technical report.
+Exact dotted application versions are retained as VERSION_... tokens rather
+than being mistaken for IP addresses; actual IP data remains redacted.
+
+Pending-restart analysis separates real Windows servicing/update work from the
+verified Microsoft Gaming Services proxy-cleanup loop. If signed,
+byte-identical Gaming Services cleanup entries are the only pending operations,
+the state is informational rather than a restart warning. Any other operation
+keeps the warning. Raw pending-operation paths are never exported.
+
 STABLE INSTALLERS
 -----------------
 - INSTALL_30_120_VRR.bat: ClawLab default 30-120 Hz profile.
 - INSTALL_48_120_VRR.bat: official Intel/MSI 48-120 Hz profile.
 - UPDATE_CURSOR_REFRESH_ENGINE.bat: update/repair only the desktop cursor
-  engine while preserving an already verified 2.3.0 VRR/LFC profile.
+  engine while preserving an already verified 3.0.0 VRR/LFC profile.
 
 Both include the Intel LFC x2 correction and event-driven desktop cursor helper.
 On the exact A1M / Claw 7 AI+ driver state with an immutable OEM CUSTOM 30-120
@@ -55,13 +96,20 @@ They do not install, enable or guarantee XeSS/XeFG and are extreme overclocks.
 MANDATORY BEFORE INSTALLATION
 -----------------------------
 1. Extract the complete ZIP.
-2. If version 2.2.1 or any older ClawLab VRR release is installed, run
-   RECOVERY\RESTORE_ORIGINAL_VRR.bat and complete the restart first. Prefer the
-   matching older package when available. If its ZIP was deleted, current 2.3.0
-   Recovery can use the retained legacy backup and preserve a newer Intel-signed
-   Graphics Software startup entry after fresh verification. Version 2.3.0
-   refuses to install over an unrestored older state. Do not use Factory Reset
-   for a normal upgrade and never manually delete the ClawLab state directory.
+2. To upgrade any earlier ClawLab release while keeping the exact same stable or
+   fully confirmed experimental profile, run that same 3.0.0 installer directly.
+   This includes 30-120 -> 30-120, 48-120 -> 48-120 and an exact experimental
+   reinstall such as 30-144 -> 30-144. Versions 1.0.0 through 2.3.0 are migrated
+   only when the source release shipped that exact profile and after exact panel,
+   physical/custom EDID, Intel profile/range and original VRR/LFC backup proof.
+   Historical metadata is converted and current persistence, diagnostics and the
+   Cursor Helper are refreshed without replacing the saved original Intel state.
+   A confirmed experimental profile does not repeat its overclock trial.
+   Releases 1.0.0/1.0.1 additionally require their exact stable profile to remain
+   active; pre-LFC versions require untouched factory LFC flags. A different
+   profile, pending/unconfirmed/failed trial, unknown version or incomplete/
+   corrupt evidence still requires RESTORE_ORIGINAL_VRR.bat and a restart first.
+   Never manually delete the ClawLab state directory.
 3. If CRU was ever used, run reset-all.exe from the current official CRU
    release and restart Windows.
    If CRU was NEVER used on this Windows installation, no CRU reset is needed.
@@ -93,14 +141,17 @@ PROFILE SWITCHING
 -----------------
 Before applying any different stable or experimental profile, successfully run
 RECOVERY\RESTORE_ORIGINAL_VRR.bat and complete the restart. The installer
-refuses every cross-profile change. Only an exact same stable-profile repair is
-allowed within version 2.3.0, and only when panel, EDID, mode and both original
-backups still form one identity. It may rebuild missing managed tasks/payloads
-or a narrowly recognized driver reset. A failure preserves the backups and
-directs the user to Recovery.
-An experimental profile must be restored before any new guarded trial, even at
-the same range. Any managed 2.2.1-or-older state requires the upgrade
-restoration described above.
+refuses every cross-profile change. An exact same stable or fully confirmed
+experimental profile may be repaired directly from a recognized release that
+actually shipped it, and only when panel, EDID, exact Intel range, mode and both
+original backups form one verified identity. It may migrate historical schemas
+or rebuild missing managed tasks/payloads. A confirmed experimental reinstall
+does not rerun the overclock trial. Pending, unconfirmed or failed trials are not
+repairable. A failure preserves the backups and directs the user to Recovery.
+Cross-profile changes always require Restore and restart.
+Stable profiles explicitly select 120 Hz in Windows. Experimental profiles
+select their own maximum (144, 165, 180 or 192 Hz) after confirmation and at
+startup.
 
 A1M / CLAW 7 AI+ NOTE
 ---------------------
@@ -111,7 +162,7 @@ the selected active profile separately. The 15 Hz case also requires an exact
 existing ClawLab 30 Hz managed record. It never creates or installs a 15 or
 24 Hz mode.
 The affected driver can also expose an exact OEM CUSTOM 30-120 profile while
-rejecting RECOMMENDED and EXCELLENT writes. Version 2.3.0 preserves that exact
+rejecting RECOMMENDED and EXCELLENT writes. Version 3.0.0 preserves that exact
 baseline without rewriting it. Select 1920x1080 at 120 Hz before installing;
 1080p at 60 Hz is not sufficient.
 
@@ -140,6 +191,13 @@ STATUS
 After installation and after every Intel driver update, run CHECK_STATUS.bat.
 Expected core results include ProfileSwitchGuard CONSISTENT,
 CLAWLAB_LFC_FIX_ACTIVE, both Intel solution flags False and LfcFixActive True.
+Special K's LFC xN label is not a direct Intel-flag readback. It is inferred
+from observed VBlank rate divided by mean presented FPS when that ratio exceeds
+1.08. LFC x2 at 33 FPS therefore means approximately 66 observed VBlanks/s,
+not proof by itself that Intel's low/high-FPS solutions were re-enabled. Test a
+stable 32-35 FPS after the 60-second helper warm-up with Special K off and on,
+then provide RUN_FULL_SUPPORT_DIAGNOSTIC.bat. Do not restore or reapply LFC only
+because an overlay shows x2 while both direct Intel flags remain False.
 Before the final requested restart, *_PENDING_RESTART,
 READY_AT_NEXT_SIGN_IN and LfcFixActive False can be normal transitional values.
 Complete that restart before judging final health.
@@ -147,7 +205,7 @@ After complete removal, CLEAN_NOT_INSTALLED, ManagedMode NONE and
 ProfileSwitchGuard CLEAN are expected. Do not run Restore again in that state.
 TransactionJournalPresent True takes precedence over those individual fields:
 overall health is ATTENTION_REQUIRED and its action and phase are displayed.
-Version 2.3.0 removes a false experimental scheduling journal only after a new
+Version 3.0.0 removes a false experimental scheduling journal only after a new
 complete proof of original VRR/LFC state, task/runtime absence and verified
 terminal LFC provenance.
 One bounded legacy recovery also handles an absent VRR backup when fresh
@@ -157,17 +215,41 @@ reports ORPHANED_DEFAULT_VRR_SHELL_RECOVERABLE. Normal Restore then removes only
 that stale task and its payloads; it never writes an Intel profile, display mode
 or EDID. Every near match remains blocked.
 The Cursor Refresh Engine starts from its own limited-user logon task. It uses
-a native Win32/D3D11/DXGI flip-model surface, background Raw Input and a bounded
-30-second startup warm-up. After VRR and LFC verify, the running process is
-resynchronized in place; it is not restarted and no display profile is written.
+a native Win32/D3D11/DXGI flip-model surface, background Raw Input plus Windows
+foreground/focus events, and a bounded 60-second startup warm-up. It waits at
+most 1.5 seconds for DWM and never depends on a classic Explorer shell or an
+enabled mouse. Outside the exact Steam hold, foreground/focus events wake the
+engine only while the system cursor is visible. Hidden controller-only focus
+changes and hidden mouse packets are counted but suppressed, so they cannot
+repeatedly force subtle min/max VRR brightness transitions or cancel warm-up.
+After VRR and LFC verify, the running process is resynchronized in place; it is
+not restarted and no display profile is written.
+While steam.exe or steamwebhelper.exe owns the foreground window, the helper
+keeps its desktop surface active so an idle Steam/Big Picture shell cannot keep
+bouncing between the VRR floor and ceiling. The hold ends immediately when a
+game or any other application becomes foreground. Only foreground-change events
+are checked; there is no background process polling, game enumeration or
+injection.
 The task has no delay and uses AboveNormal priority instead of Windows' default
 BelowNormal background-task priority. Each native frame changes the 2x2
 backbuffer between black and near-black so DWM cannot discard unchanged frames.
-At mouse idle it blocks on kernel events with no polling or timer-resolution
-request. WPF is retained only as an isolated compatibility fallback.
+DXGI Present uses sync interval 0 and a private waitable-timer pacer targeting
+the managed profile maximum: 120 Hz for stable modes and 144/165/180/192 Hz for
+the matching experimental mode. It never changes the selected Windows refresh.
+Runtime schema 5 reports this cadence, its source/backend, Steam hold and hidden-
+focus suppression count.
+At desktop-event idle it blocks on kernel events with no polling or timer-
+resolution request. WPF is retained only as an isolated compatibility fallback.
+The helper covers DWM-composed desktop surfaces only. An application-owned
+Independent Flip/MPO swap chain can temporarily bypass DWM. On the reference
+Claw, PresentMon proved the helper was already presenting at about 119.5 Hz
+before Steam, while Steam's first CEF swap chain stayed near 60 Hz for roughly
+six seconds before its final composed surface reached 116-120 Hz. This is not
+helper startup delay. ClawLab does not disable MPO, alter application flags,
+simulate input or manipulate windows to hide that application-owned handoff.
 
 If only the desktop helper needs repair, run UPDATE_CURSOR_REFRESH_ENGINE.bat.
-It preserves an already verified 2.3.0 VRR/LFC profile and does not require a
+It preserves an already verified 3.0.0 VRR/LFC profile and does not require a
 profile restore, reinstall, overclock retest or Windows restart.
 
 RECOVERY
@@ -178,7 +260,8 @@ RECOVERY
   contains the bounded no-display-write cleanup for the exact legacy orphaned
   factory-state shell described above.
 - RECOVERY\RESTORE_INTEL_LFC_DEFAULTS.bat: Intel LFC flags only.
-- DIAGNOSTICS\EXPORT_STATUS_REPORT.bat: support report.
+- RUN_FULL_SUPPORT_DIAGNOSTIC.bat: complete privacy-validated support report.
+- DIAGNOSTICS\EXPORT_STATUS_REPORT.bat: lightweight legacy JSON export.
 - EMERGENCY: use only for the explicitly named failure case.
 
 Normal restore uses a durable write-ahead sequence: prepare LFC recovery while

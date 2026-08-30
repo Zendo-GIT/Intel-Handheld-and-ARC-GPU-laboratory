@@ -28,7 +28,31 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$script:CoordinatorVersion = '2.3.0'
+$script:CoordinatorVersion = '3.0.0'
+$script:SameProfileUpgradeSourceVersions = @(
+    '1.0.0', '1.0.1', '1.0.2', '1.0.3',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3',
+    '2.1.0', '2.1.1', '2.1.2',
+    '2.2.0', '2.2.1', '2.3.0'
+)
+$script:ExperimentalUpgradeModesByVersion = @{
+    '1.0.2' = @('CLAWLAB_48_144')
+    '1.0.3' = @('CLAWLAB_48_144')
+    '2.0.0' = @('CLAWLAB_48_144', 'CLAWLAB_30_144')
+    '2.0.1' = @('CLAWLAB_48_144', 'CLAWLAB_30_144')
+    '2.2.0' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180'
+    )
+    '2.2.1' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180', 'CLAWLAB_48_192',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180', 'CLAWLAB_30_192'
+    )
+    '2.3.0' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180', 'CLAWLAB_48_192',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180', 'CLAWLAB_30_192'
+    )
+}
 $script:ExpectedLfcToolVersion = '2.0.7'
 $script:LocalizationPath = Join-Path $PSScriptRoot 'ClawLab-Localization.ps1'
 $script:VrrToolPath = Join-Path $PSScriptRoot 'MSI-Claw-VRR-Fix.ps1'
@@ -304,7 +328,7 @@ function New-ClawLabTransactionPaths {
     $vrrStateRoot = Join-Path $LocalAppData 'ClawLab\Intel-Arc-Sync-Full-Range'
     $lfcStateRoot = Join-Path $LocalAppData 'ClawLab\Intel-LFC-Fix'
     $protectedRuntimeBaseRoot = Join-Path $env:ProgramData 'ClawLab-VRR-Privileged'
-    $protectedRuntimeRoot = Join-Path $protectedRuntimeBaseRoot '2.3.0'
+    $protectedRuntimeRoot = Join-Path $protectedRuntimeBaseRoot '3.0.0'
     $vrrArtifacts = @(
         'original-profile.json',
         'normalization-compensation.json',
@@ -602,11 +626,84 @@ function Get-ClawLabProfileLabel {
     return $RequestedAction
 }
 
+function Get-ClawLabRequestedProfileIdentity {
+    param([Parameter(Mandatory = $true)][string]$RequestedAction)
+
+    if ($RequestedAction -eq 'Install30') {
+        return [pscustomobject]@{
+            Action = $RequestedAction; RepairAction = 'Repair30'
+            Mode = 'CLAWLAB_30_120'; Override = 'CLAWLAB_30_120'
+            State = 'CLAWLAB_30_120_ACTIVE'; Range = '30-120 Hz'
+            MinimumHz = 30.0; MaximumHz = 120.0; Experimental = $false
+            DriftStates = @('CLAWLAB_30_120_PENDING_RESTART', 'DRIVER_PROFILE_CONSTRAINED')
+            DriftRanges = @('30-120 Hz', '48-120 Hz', '60-120 Hz')
+            DriftMinimumHz = @(30.0, 48.0, 60.0)
+        }
+    }
+    if ($RequestedAction -eq 'Install48') {
+        return [pscustomobject]@{
+            Action = $RequestedAction; RepairAction = 'Repair48'
+            Mode = 'OFFICIAL_48_120'; Override = 'NONE'
+            State = 'OFFICIAL_48_120_ACTIVE'; Range = '48-120 Hz'
+            MinimumHz = 48.0; MaximumHz = 120.0; Experimental = $false
+            DriftStates = @('DRIVER_PROFILE_CONSTRAINED')
+            DriftRanges = @('48-120 Hz', '60-120 Hz')
+            DriftMinimumHz = @(48.0, 60.0)
+        }
+    }
+    if ($RequestedAction -match '^Install(30|48)_(144|165|180|192)$') {
+        $minimumHz = [float]$Matches[1]
+        $maximumHz = [float]$Matches[2]
+        return [pscustomobject]@{
+            Action = $RequestedAction
+            RepairAction = ('Repair{0}_{1}' -f [int]$minimumHz, [int]$maximumHz)
+            Mode = ('CLAWLAB_{0}_{1}' -f [int]$minimumHz, [int]$maximumHz)
+            Override = ('CLAWLAB_{0}_{1}' -f [int]$minimumHz, [int]$maximumHz)
+            State = ('EXPERIMENTAL_{0}_{1}_ACTIVE' -f [int]$minimumHz, [int]$maximumHz)
+            Range = ('{0}-{1} Hz' -f [int]$minimumHz, [int]$maximumHz)
+            MinimumHz = $minimumHz; MaximumHz = $maximumHz; Experimental = $true
+            DriftStates = @(); DriftRanges = @(); DriftMinimumHz = @()
+        }
+    }
+    return $null
+}
+
+function Test-ClawLabUpgradeVersionSupportsMode {
+    param(
+        [Parameter(Mandatory = $true)][string]$Version,
+        [Parameter(Mandatory = $true)][string]$Mode
+    )
+
+    if ($Version -eq $script:CoordinatorVersion) {
+        $requestedAction = if ($Mode -eq 'CLAWLAB_30_120') { 'Install30' }
+        elseif ($Mode -eq 'OFFICIAL_48_120') { 'Install48' }
+        elseif ($Mode -match '^CLAWLAB_(30|48)_(144|165|180|192)$') {
+            'Install{0}_{1}' -f $Matches[1], $Matches[2]
+        }
+        else { '' }
+        return $null -ne (Get-ClawLabRequestedProfileIdentity `
+                -RequestedAction $requestedAction)
+    }
+    if ($Version -notin $script:SameProfileUpgradeSourceVersions) { return $false }
+    if ($Mode -in @('CLAWLAB_30_120', 'OFFICIAL_48_120')) { return $true }
+    return $script:ExperimentalUpgradeModesByVersion.ContainsKey($Version) -and
+        $Mode -in @($script:ExperimentalUpgradeModesByVersion[$Version])
+}
+
 function Invoke-ClawLabPublicPreflight {
     param([Parameter(Mandatory = $true)][string]$RequestedAction)
 
     if ($RequestedAction -in $script:InstallActions) {
         Write-CoordinatorText -Key 'preflight_title' -ForegroundColor Cyan
+        Write-CoordinatorText -Key 'support_policy_title' -ForegroundColor Cyan
+        Write-CoordinatorText -Key 'support_policy_warning' -ForegroundColor Yellow
+        if (-not (Read-CoordinatorYesNo -QuestionKey 'support_policy_question')) {
+            Write-CoordinatorText -Key 'support_policy_unsupported_warning' -ForegroundColor Red
+            if (-not (Read-CoordinatorYesNo `
+                    -QuestionKey 'support_policy_continue_unsupported_question')) {
+                return $false
+            }
+        }
         Write-CoordinatorText -Key 'cru_warning' -ForegroundColor Yellow
         if (-not (Read-CoordinatorYesNo -QuestionKey 'cru_question')) {
             return $false
@@ -651,7 +748,8 @@ function Test-ClawLabVrrOriginalBackupVerified {
     param(
         [Parameter(Mandatory = $true)][object]$Paths,
         [Parameter(Mandatory = $true)][object]$Vrr,
-        [Parameter(Mandatory = $true)][object]$Lfc
+        [Parameter(Mandatory = $true)][object]$Lfc,
+        [string[]]$AcceptedFixVersions = @($script:CoordinatorVersion)
     )
 
     try {
@@ -670,45 +768,43 @@ function Test-ClawLabVrrOriginalBackupVerified {
         $backup = Read-ClawLabJsonFile -LiteralPath $Paths.VrrBackup
         if ($null -eq $backup) { return $false }
         $required = @(
-            'SchemaVersion', 'FixVersion', 'BaselinePolicy', 'PanelKey',
-            'PhysicalEdidSha256', 'EdidOverrideStateAtSave', 'ProfileId',
+            'SchemaVersion', 'FixVersion', 'PanelName', 'ProfileId',
             'ProfileName', 'MinRefreshRateInHz', 'MaxRefreshRateInHz',
             'MaxFrameTimeIncreaseInUs', 'MaxFrameTimeDecreaseInUs'
         )
         foreach ($property in $required) {
             if ($property -notin $backup.PSObject.Properties.Name) { return $false }
         }
-        $knownPanelIdentity = switch ([string]$backup.PanelKey) {
-            'CLAW_8_AI_PLUS' {
+        $backupSchema = [int]$backup.SchemaVersion
+        $knownPanelIdentity = switch ([string]$Vrr.PanelId) {
+            'CSW0801' {
                 [pscustomobject]@{
+                    PanelKey = 'CLAW_8_AI_PLUS'
+                    PanelName = 'PN8007QB1-2'
                     PanelId = 'CSW0801'
                     PhysicalEdidSha256 = 'E49BC570225510B7C889ED292570F1345CAA07F5840DB57EA6998A403DB5CEF0'
-                    StableActiveEdidSha256 = @(
-                        'E49BC570225510B7C889ED292570F1345CAA07F5840DB57EA6998A403DB5CEF0',
-                        '14CDDC390CF69367C4B6821A46728518200446A33F708A1A87CA673B68B66918'
-                    )
                 }
             }
-            'CLAW_A1M_CLAW_7_AI_PLUS' {
+            'TMA2027' {
                 [pscustomobject]@{
+                    PanelKey = 'CLAW_A1M_CLAW_7_AI_PLUS'
+                    PanelName = 'TL070FVXS02-0'
                     PanelId = 'TMA2027'
                     PhysicalEdidSha256 = '3518AB4456669D12A7B8D254F63005EAE143C784DCE02EC56C3753C41A664CA1'
-                    StableActiveEdidSha256 = @(
-                        '3518AB4456669D12A7B8D254F63005EAE143C784DCE02EC56C3753C41A664CA1',
-                        '7B5EE7D96BC91E83EBD2419B3A4F12771035D76303F77EEB0E356C996BFA4647'
-                    )
                 }
             }
             default { $null }
         }
         $activeEdidSha256 = [string]$Lfc.PanelEdidSha256
-        if ([int]$backup.SchemaVersion -ne 2 -or
-            [string]$backup.FixVersion -ne $script:CoordinatorVersion -or
-            [string]$backup.EdidOverrideStateAtSave -ne 'NONE' -or
+        $vrrActiveEdidSha256 = if ('ActiveEdidSha256' -in $Vrr.PSObject.Properties.Name) {
+            [string]$Vrr.ActiveEdidSha256
+        }
+        else { '' }
+        if ($backupSchema -notin @(1, 2) -or
+            [string]$backup.FixVersion -notin $AcceptedFixVersions -or
             $null -eq $knownPanelIdentity -or
-            [string]$backup.PhysicalEdidSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
-            -not ([string]$backup.PhysicalEdidSha256).Equals(
-                [string]$knownPanelIdentity.PhysicalEdidSha256,
+            -not ([string]$backup.PanelName).Equals(
+                [string]$knownPanelIdentity.PanelName,
                 [StringComparison]::OrdinalIgnoreCase) -or
             'PanelId' -notin $Vrr.PSObject.Properties.Name -or
             -not ([string]$Vrr.PanelId).Equals(
@@ -716,17 +812,54 @@ function Test-ClawLabVrrOriginalBackupVerified {
                 [StringComparison]::OrdinalIgnoreCase) -or
             'PanelEdidSha256' -notin $Lfc.PSObject.Properties.Name -or
             $activeEdidSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
-            $activeEdidSha256.ToUpperInvariant() -notin
-                @($knownPanelIdentity.StableActiveEdidSha256)) {
+            $vrrActiveEdidSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+            -not $activeEdidSha256.Equals(
+                $vrrActiveEdidSha256,
+                [StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+        if ($backupSchema -eq 1 -and
+            [string]$backup.FixVersion -in @($script:CoordinatorVersion, '2.3.0')) {
             return $false
         }
 
-        switch ([string]$backup.BaselinePolicy) {
+        if ($backupSchema -eq 2) {
+            foreach ($property in @(
+                    'BaselinePolicy', 'PanelKey', 'PhysicalEdidSha256',
+                    'EdidOverrideStateAtSave'
+                )) {
+                if ($property -notin $backup.PSObject.Properties.Name) { return $false }
+            }
+            if ([string]$backup.EdidOverrideStateAtSave -ne 'NONE' -or
+                [string]$backup.PanelKey -ne [string]$knownPanelIdentity.PanelKey -or
+                [string]$backup.PhysicalEdidSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+                -not ([string]$backup.PhysicalEdidSha256).Equals(
+                    [string]$knownPanelIdentity.PhysicalEdidSha256,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                return $false
+            }
+            $baselinePolicy = [string]$backup.BaselinePolicy
+        }
+        else {
+            $baselinePolicy = if ([int]$backup.ProfileId -eq 7 -and
+                [string]$knownPanelIdentity.PanelKey -eq 'CLAW_A1M_CLAW_7_AI_PLUS' -and
+                (Test-ClawLabFrequencyEqual -Left ([float]$backup.MinRefreshRateInHz) -Right 30.0) -and
+                (Test-ClawLabFrequencyEqual -Left ([float]$backup.MaxRefreshRateInHz) -Right 120.0) -and
+                [uint32]$backup.MaxFrameTimeIncreaseInUs -eq 8333 -and
+                [uint32]$backup.MaxFrameTimeDecreaseInUs -eq 8333) {
+                'TMA2027_VERIFIED_CUSTOM_30_120'
+            }
+            else {
+                'INTEL_STANDARD_BASELINE'
+            }
+        }
+
+        switch ($baselinePolicy) {
             'INTEL_STANDARD_BASELINE' {
                 return [int]$backup.ProfileId -in @(1, 2)
             }
             'TMA2027_VERIFIED_CUSTOM_30_120' {
-                return [string]$backup.PanelKey -eq 'CLAW_A1M_CLAW_7_AI_PLUS' -and
+                return [string]$knownPanelIdentity.PanelKey -eq 'CLAW_A1M_CLAW_7_AI_PLUS' -and
                     [int]$backup.ProfileId -eq 7 -and
                     (Test-ClawLabFrequencyEqual -Left ([float]$backup.MinRefreshRateInHz) -Right 30.0) -and
                     (Test-ClawLabFrequencyEqual -Left ([float]$backup.MaxRefreshRateInHz) -Right 120.0) -and
@@ -741,34 +874,16 @@ function Test-ClawLabVrrOriginalBackupVerified {
     }
 }
 
-function Test-ClawLabStableManagedIdentity {
+function Test-ClawLabManagedProfileIdentity {
     param(
         [Parameter(Mandatory = $true)][string]$RequestedAction,
         [Parameter(Mandatory = $true)][object]$Vrr,
-        [Parameter(Mandatory = $true)][object]$Lfc
+        [Parameter(Mandatory = $true)][object]$Lfc,
+        [switch]$AllowSameProfileUpgradeSource
     )
 
-    $expected = switch ($RequestedAction) {
-        'Install30' {
-            [pscustomobject]@{
-                Mode = 'CLAWLAB_30_120'; Override = 'CLAWLAB_30_120'
-                State = 'CLAWLAB_30_120_ACTIVE'; Range = '30-120 Hz'; MinimumHz = 30.0
-                DriftStates = @('CLAWLAB_30_120_PENDING_RESTART', 'DRIVER_PROFILE_CONSTRAINED')
-                DriftRanges = @('30-120 Hz', '48-120 Hz', '60-120 Hz')
-                DriftMinimumHz = @(30.0, 48.0, 60.0)
-            }
-        }
-        'Install48' {
-            [pscustomobject]@{
-                Mode = 'OFFICIAL_48_120'; Override = 'NONE'
-                State = 'OFFICIAL_48_120_ACTIVE'; Range = '48-120 Hz'; MinimumHz = 48.0
-                DriftStates = @('DRIVER_PROFILE_CONSTRAINED')
-                DriftRanges = @('48-120 Hz', '60-120 Hz')
-                DriftMinimumHz = @(48.0, 60.0)
-            }
-        }
-        default { return $false }
-    }
+    $expected = Get-ClawLabRequestedProfileIdentity -RequestedAction $RequestedAction
+    if ($null -eq $expected) { return $false }
 
     $arcSyncIdentity = if ($RequestedAction -eq 'Install30' -and
         [string]$Vrr.ArcSyncPolicy -eq 'TMA2027_PRESERVE_EXACT_CUSTOM_30_120') {
@@ -788,8 +903,9 @@ function Test-ClawLabStableManagedIdentity {
             [string]$Vrr.ArcSyncVerification -eq 'EXCELLENT_EXACT' -and
             (Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MinimumHz) `
                 -Right ([float]$expected.MinimumHz)) -and
-            (Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MaximumHz) -Right 120.0)
-        $knownIntelDriverDrift =
+            (Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MaximumHz) `
+                -Right ([float]$expected.MaximumHz))
+        $knownIntelDriverDrift = -not [bool]$expected.Experimental -and
             [string]$Vrr.State -in @($expected.DriftStates) -and
             [string]$Vrr.DriverProfile -in @('RECOMMENDED', 'EXCELLENT') -and
             [string]$Vrr.DriverActiveRange -in @($expected.DriftRanges) -and
@@ -798,20 +914,48 @@ function Test-ClawLabStableManagedIdentity {
                     Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MinimumHz) `
                         -Right ([float]$_)
                 }).Count -eq 1 -and
-            (Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MaximumHz) -Right 120.0)
+            (Test-ClawLabFrequencyEqual -Left ([float]$Lfc.CurrentState.MaximumHz) `
+                -Right ([float]$expected.MaximumHz))
         [string]$Vrr.ArcSyncPolicy -eq 'INTEL_EXCELLENT_REQUIRED' -and
             ($exactHealthyOutput -or $knownIntelDriverDrift)
     }
 
+    $acceptedGuards = if ($AllowSameProfileUpgradeSource) {
+        @('OLDER_VERSION_RESTORE_REQUIRED', 'LEGACY_MATCHING_OVERRIDE', 'RESTORE_REQUIRED')
+    }
+    else {
+        @('CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED')
+    }
+
+    $reportedManagedMode = if ($AllowSameProfileUpgradeSource -and
+        'SameProfileUpgradeModeCandidate' -in $Vrr.PSObject.Properties.Name) {
+        [string]$Vrr.SameProfileUpgradeModeCandidate
+    }
+    else {
+        [string]$Vrr.ManagedMode
+    }
+    $matchingLfcState = [string]$Lfc.ManagedVrrMode -eq [string]$expected.Mode -and
+        [string]$Lfc.ExpectedRange -eq [string]$expected.Range
+    $cleanLegacyLfcState = $AllowSameProfileUpgradeSource -and
+        [string]$Lfc.ManagedVrrMode -in @('', 'NONE', 'UNMANAGED') -and
+        [string]$Lfc.ExpectedRange -eq 'UNMANAGED' -and
+        -not [bool]$Lfc.LfcTransition.BackupPresent -and
+        [string]$Lfc.StartupPersistence -eq 'NOT_INSTALLED' -and
+        -not [bool]$Lfc.LfcFixActive -and
+        $null -ne $Lfc.LfcBackupIdentity -and [bool]$Lfc.LfcBackupIdentity.Accepted -and
+        [string]$Lfc.LfcBackupIdentity.State -eq 'NO_BACKUP' -and
+        [string]$Lfc.LfcTransition.State -eq 'INTEL_VRR_SOLUTIONS_NOT_PATCHED' -and
+        [bool]$Lfc.CurrentState.LowFpsSolutionEnabled -and
+        [bool]$Lfc.CurrentState.HighFpsSolutionEnabled
+
     return (
-        [string]$Vrr.ManagedMode -eq [string]$expected.Mode -and
+        $reportedManagedMode -eq [string]$expected.Mode -and
         [string]$Vrr.EdidOverride -eq [string]$expected.Override -and
-        [string]$Vrr.ProfileSwitchGuard -in @('CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED') -and
+        [string]$Vrr.ProfileSwitchGuard -in $acceptedGuards -and
         $arcSyncIdentity -and
         -not [bool]$Vrr.RecoveryRequired -and
         [string]$Lfc.DriverInterface -eq 'DIRECT_D3DKMT_INTEL_PRIVATE_ESCAPE' -and
-        [string]$Lfc.ManagedVrrMode -eq [string]$expected.Mode -and
-        [string]$Lfc.ExpectedRange -eq [string]$expected.Range -and
+        ($matchingLfcState -or $cleanLegacyLfcState) -and
         [string]$Lfc.ThirdPartyEdidOverrideValues -eq 'NONE' -and
         [bool]$Lfc.CurrentState.Supported -and
         [bool]$Lfc.CurrentState.VrrEnabled
@@ -927,30 +1071,52 @@ function Get-ClawLabInstallDispositionFromState {
         }
     }
 
-    # A same-profile repair is intentionally narrower than the core transition
-    # policy. It is allowed only for the two stable profiles and only when both
-    # exact original-state backups already form one verified 2.3.0 identity.
-    # Experimental profiles must complete a normal Restore before another
-    # guarded trial; otherwise the coordinator could confuse a confirmed trial
-    # with a newly scheduled one.
-    $expectedManagedMode = switch ($RequestedAction) {
-        'Install30' { 'CLAWLAB_30_120' }
-        'Install48' { 'OFFICIAL_48_120' }
-        default { $null }
-    }
-    if ([string]::IsNullOrWhiteSpace($expectedManagedMode)) {
+    # A same-profile repair is intentionally narrower than the normal profile
+    # transition. Stable and confirmed experimental profiles are accepted only
+    # when the requested mode, active Intel state, exact EDID, panel identity,
+    # original backups and LFC provenance all agree. Pending/failed trials and
+    # every cross-profile transition remain restore-only.
+    $expectedProfile = Get-ClawLabRequestedProfileIdentity -RequestedAction $RequestedAction
+    if ($null -eq $expectedProfile) {
         throw 'CLAWLAB_RESTORE_REQUIRED_BEFORE_INSTALL'
     }
+    $expectedManagedMode = [string]$expectedProfile.Mode
+    $legacySourceVersion = if ('SameProfileUpgradeSourceVersion' -in $Vrr.PSObject.Properties.Name) {
+        [string]$Vrr.SameProfileUpgradeSourceVersion
+    }
+    else { 'NONE' }
+    $legacySameProfileUpgrade =
+        'SameProfileUpgradeIdentity' -in $Vrr.PSObject.Properties.Name -and
+        [string]$Vrr.SameProfileUpgradeIdentity -eq 'VERIFIED_SAME_PROFILE_UPGRADE' -and
+        (Test-ClawLabUpgradeVersionSupportsMode -Version $legacySourceVersion `
+            -Mode $expectedManagedMode) -and
+        'SameProfileUpgradeModeCandidate' -in $Vrr.PSObject.Properties.Name -and
+        [string]$Vrr.SameProfileUpgradeModeCandidate -eq $expectedManagedMode -and
+        $vrrGuard -in @(
+            'OLDER_VERSION_RESTORE_REQUIRED',
+            'LEGACY_MATCHING_OVERRIDE',
+            'RESTORE_REQUIRED'
+        )
     $lfcIdentityAccepted = $null -ne $Lfc.LfcBackupIdentity -and
         [bool]$Lfc.LfcBackupIdentity.Accepted
     $managedIdentityVerified = $expectedCoreVersions -and
         -not [string]::IsNullOrWhiteSpace($expectedManagedMode) -and
-        (Test-ClawLabStableManagedIdentity -RequestedAction $RequestedAction -Vrr $Vrr -Lfc $Lfc)
-    $lfcOriginalBackupVerified = $lfcManagedMode -eq $expectedManagedMode -and
+        (Test-ClawLabManagedProfileIdentity -RequestedAction $RequestedAction `
+            -Vrr $Vrr -Lfc $Lfc `
+            -AllowSameProfileUpgradeSource:$legacySameProfileUpgrade)
+    $matchingLfcOriginalBackup = $lfcManagedMode -eq $expectedManagedMode -and
         $lfcBackupPresent -and $lfcIdentityAccepted -and
         $lfcTransitionState -ne 'ORIGINAL_LFC_BACKUP_MISSING_CANNOT_RESTORE'
-    $repairDisposition = Get-ClawLabStableProfileRepairDisposition `
-        -CurrentMode $vrrManagedMode -CurrentState $vrrGuard `
+    $cleanLegacyLfcOriginalState = $legacySameProfileUpgrade -and
+        $lfcOriginalStateDisposition -ne 'INVALID'
+    $lfcOriginalBackupVerified = $matchingLfcOriginalBackup -or
+        $cleanLegacyLfcOriginalState
+    $repairCurrentMode = if ($legacySameProfileUpgrade) {
+        [string]$Vrr.SameProfileUpgradeModeCandidate
+    }
+    else { $vrrManagedMode }
+    $repairDisposition = Get-ClawLabSameProfileRepairDisposition `
+        -CurrentMode $repairCurrentMode -CurrentState $vrrGuard `
         -DesiredMode $expectedManagedMode -CurrentOverrideState ([string]$Vrr.EdidOverride) `
         -ManagedIdentityVerified $managedIdentityVerified `
         -VrrOriginalBackupVerified $VrrOriginalBackupVerified `
@@ -960,6 +1126,12 @@ function Get-ClawLabInstallDispositionFromState {
         return [pscustomobject]@{
             Disposition = 'REPAIRABLE_SAME_MODE'
             ExpectedManagedMode = $expectedManagedMode
+            UpgradeSourceVersion = if ($legacySameProfileUpgrade) {
+                $legacySourceVersion
+            }
+            else {
+                $null
+            }
         }
     }
 
@@ -983,14 +1155,19 @@ function Get-ClawLabInstallInitialDisposition {
         -CallerSid $CallerSid -CallerLocalAppData $CallerLocalAppData
     if ([string]$vrr.Result.FixVersion -ne $script:CoordinatorVersion -or
         [string]$lfc.Result.ToolVersion -ne $script:ExpectedLfcToolVersion) {
-        throw "The VRR/LFC core version pair is not the expected 2.3.0 / $($script:ExpectedLfcToolVersion) release identity."
+        throw "The VRR/LFC core version pair is not the expected 3.0.0 / $($script:ExpectedLfcToolVersion) release identity."
     }
     if ([string]$lfc.Result.LfcTransition.State -eq
         'ORIGINAL_LFC_BACKUP_MISSING_CANNOT_RESTORE') {
         throw 'The Intel LFC state is modified but its exact original backup is missing. Installation was refused before the VRR profile changed.'
     }
+    $acceptedBackupVersions = @($script:CoordinatorVersion)
+    if ($RequestedAction -in $script:InstallActions) {
+        $acceptedBackupVersions += @($script:SameProfileUpgradeSourceVersions)
+    }
     $vrrBackupVerified = Test-ClawLabVrrOriginalBackupVerified -Paths $Paths `
-        -Vrr $vrr.Result -Lfc $lfc.Result
+        -Vrr $vrr.Result -Lfc $lfc.Result `
+        -AcceptedFixVersions $acceptedBackupVersions
     $trialArtifactsAbsent = Test-ClawLabTrialArtifactsAbsent -Paths $Paths
     $recoveryClear = -not [bool]$vrr.Result.RecoveryRequired -and
         -not (Test-Path -LiteralPath $Paths.Journal -PathType Leaf)
@@ -1158,6 +1335,58 @@ function Assert-ClawLabStableInstallVerified {
         LfcState = $lfcState
         RestartVerificationPending = [bool]$pairDecision.RestartVerificationPending
         Tma2027PendingException = [bool]$pairDecision.Tma2027Exception
+    }
+}
+
+function Assert-ClawLabExperimentalRepairVerified {
+    param(
+        [Parameter(Mandatory = $true)][string]$RequestedAction,
+        [Parameter(Mandatory = $true)][string]$CallerSid,
+        [Parameter(Mandatory = $true)][string]$CallerLocalAppData
+    )
+
+    $expected = Get-ClawLabRequestedProfileIdentity -RequestedAction $RequestedAction
+    if ($null -eq $expected -or -not [bool]$expected.Experimental) {
+        throw 'Internal experimental repair verification received a non-experimental profile.'
+    }
+    $vrr = Invoke-ClawLabCoreAction -ScriptPath $script:VrrToolPath -CoreAction Status `
+        -CallerSid $CallerSid -CallerLocalAppData $CallerLocalAppData
+    $lfc = Invoke-ClawLabCoreAction -ScriptPath $script:LfcToolPath -CoreAction Status `
+        -CallerSid $CallerSid -CallerLocalAppData $CallerLocalAppData
+
+    if ([string]$vrr.Result.ProfileSwitchGuard -ne 'CONSISTENT' -or
+        [string]$vrr.Result.ManagedMode -ne [string]$expected.Mode -or
+        [string]$vrr.Result.EdidOverride -ne [string]$expected.Override -or
+        [string]$vrr.Result.State -ne [string]$expected.State -or
+        [string]$vrr.Result.DriverProfile -ne 'EXCELLENT' -or
+        [string]$vrr.Result.DriverActiveRange -ne [string]$expected.Range -or
+        [string]$vrr.Result.ArcSyncPolicy -ne 'INTEL_EXCELLENT_REQUIRED' -or
+        [string]$vrr.Result.ArcSyncVerification -ne 'EXCELLENT_EXACT') {
+        throw 'Final experimental VRR verification did not prove the exact confirmed profile.'
+    }
+    if (-not [bool]$vrr.Result.OriginalProfileSaved) {
+        throw 'Final experimental VRR verification found no exact original-profile backup.'
+    }
+    if ([string]$vrr.Result.StartupReapply -in @('', 'NOT_INSTALLED', 'TASK_INVALID', 'TASK_WITHOUT_FILES')) {
+        throw "Final experimental VRR startup-persistence verification failed: $([string]$vrr.Result.StartupReapply)"
+    }
+    if (-not (Test-ClawLabManagedProfileIdentity -RequestedAction $RequestedAction `
+            -Vrr $vrr.Result -Lfc $lfc.Result)) {
+        throw 'Final experimental VRR/LFC identity verification failed.'
+    }
+    if ([string]$lfc.Result.LfcTransition.State -ne 'CLAWLAB_LFC_FIX_ACTIVE' -or
+        -not [bool]$lfc.Result.LfcFixActive -or
+        -not [bool]$lfc.Result.LfcTransition.BackupPresent -or
+        $null -eq $lfc.Result.LfcBackupIdentity -or
+        -not [bool]$lfc.Result.LfcBackupIdentity.Accepted -or
+        [string]$lfc.Result.StartupPersistence -ne 'INSTALLED_ONE_SHOT_AT_LOGON') {
+        throw 'Final experimental Intel LFC backup, patch or persistence verification failed.'
+    }
+    return [pscustomobject]@{
+        VrrState = [string]$vrr.Result.State
+        LfcState = [string]$lfc.Result.LfcTransition.State
+        RestartVerificationPending = $false
+        Tma2027PendingException = $false
     }
 }
 
@@ -1671,14 +1900,20 @@ function Invoke-ClawLabElevatedOperation {
             -Identity $Identity -Id $Id -Previous $previous
         Write-ClawLabJsonAtomic -LiteralPath $Paths.Journal -Value $journal
 
-        if ($RequestedAction -in $script:StableActions) {
+        if ($RequestedAction -in $script:StableActions -or
+            ($null -ne $installDisposition -and
+                [string]$installDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE')) {
             $label = Get-ClawLabProfileLabel -RequestedAction $RequestedAction
             Write-CoordinatorText -Key 'install_started' -Arguments @($label) -ForegroundColor Cyan
             Set-ClawLabTransactionPhase -Journal $journal -Phase 'PREFLIGHT_VERIFIED' `
                 -JournalPath $Paths.Journal
             try {
                 $vrrCoreAction = if ([string]$installDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE') {
-                    if ($RequestedAction -eq 'Install30') { 'Repair30' } else { 'Repair48' }
+                    $repairProfile = Get-ClawLabRequestedProfileIdentity -RequestedAction $RequestedAction
+                    if ($null -eq $repairProfile) {
+                        throw 'Internal same-profile repair action mapping failed.'
+                    }
+                    [string]$repairProfile.RepairAction
                 }
                 else {
                     $RequestedAction
@@ -1693,8 +1928,14 @@ function Invoke-ClawLabElevatedOperation {
                         -CallerLocalAppData $Identity.LocalAppData)
                 Set-ClawLabTransactionPhase -Journal $journal -Phase 'LFC_APPLIED' `
                     -JournalPath $Paths.Journal
-                $stableVerification = Assert-ClawLabStableInstallVerified -RequestedAction $RequestedAction `
-                    -CallerSid $Identity.Sid -CallerLocalAppData $Identity.LocalAppData
+                $stableVerification = if ($RequestedAction -in $script:ExperimentalActions) {
+                    Assert-ClawLabExperimentalRepairVerified -RequestedAction $RequestedAction `
+                        -CallerSid $Identity.Sid -CallerLocalAppData $Identity.LocalAppData
+                }
+                else {
+                    Assert-ClawLabStableInstallVerified -RequestedAction $RequestedAction `
+                        -CallerSid $Identity.Sid -CallerLocalAppData $Identity.LocalAppData
+                }
                 Set-ClawLabTransactionPhase -Journal $journal -Phase 'VRR_AND_LFC_VERIFIED' `
                     -JournalPath $Paths.Journal -Detail ($stableVerification | ConvertTo-Json -Compress)
             }

@@ -131,7 +131,7 @@ $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) (
     'ClawLab-Normalization-Test-' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($temporaryRoot) | Out-Null
 try {
-    $fixVersion = '2.3.0'
+    $fixVersion = '3.0.0'
     $normalizationCompensationPath = Join-Path $temporaryRoot 'normalization-compensation.json'
     $backupPath = Join-Path $temporaryRoot 'original-profile.json'
     $script:normalizationCompensationContext = $null

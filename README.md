@@ -24,7 +24,7 @@ checks, safety model and restoration path.
 
 | Utility | Direct download | Release page |
 |---|---|---|
-| MSI Claw Intel VRR Range Fix | [Download utility 2.2.1](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory/releases/download/claw-vrr-v2.2.1/MSI-Claw-Intel-VRR-Range-Fix-2.2.1.zip) | [claw-vrr-v2.2.1](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory/releases/tag/claw-vrr-v2.2.1) |
+| MSI Claw Intel VRR Range Fix | [Download utility 3.0.0](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory/releases/download/claw-vrr-v3.0.0/MSI-Claw-Intel-VRR-Range-Fix-3.0.0.zip) | [claw-vrr-v3.0.0](https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory/releases/tag/claw-vrr-v3.0.0) |
 
 ## Published projects
 
@@ -39,7 +39,7 @@ checks, safety model and restoration path.
 
 | Utility | Purpose | Status | Safety model |
 |---|---|---|---|
-| [MSI Claw Intel VRR Range Fix](utilities/msi-claw-8-intel-vrr-range-fix/README.md) | Corrected 30-120 Hz profile, official Intel/MSI 48-120 Hz profile, plus guarded display-overclock trials up to 192 Hz | Exact support for Claw A1M, Claw 7 AI+, Claw 8 AI+ and Claw 8 EX AI+ panels; normal Windows fixed-mode choices are left intact and are not used as a health criterion | Intel LFC correction on every profile, event-driven desktop-cursor helper, exact panel/EDID validation, mandatory restore-before-switch interlock, 15-second automatic overclock rollback, original backup, factory and Safe Mode recovery |
+| [MSI Claw Intel VRR Range Fix](utilities/msi-claw-8-intel-vrr-range-fix/README.md) | Corrected 30-120 Hz profile, official Intel/MSI 48-120 Hz profile, plus guarded display-overclock trials up to 192 Hz | 3.0.0: exact support for Claw A1M, Claw 7 AI+, Claw 8 AI+ and Claw 8 EX AI+ panels, with a privacy-validated full support diagnostic | Intel LFC correction on every profile, event-driven desktop-cursor helper, exact panel/EDID validation, transactional recovery, offline anonymized diagnostics and strict support triage |
 
 ## Start here
 
@@ -107,6 +107,19 @@ Run the shared release builder from the repository root to reproduce all current
 ```
 
 Generated archives are written inside each project's ignored `dist` directory and collected in the root `dist` directory with a shared checksum manifest. See [Release guide](docs/RELEASES.md).
+
+## Code signing policy
+
+Future MSI Claw Intel VRR Range Fix releases are prepared for free code signing
+provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). Release 3.0.0 is the original
+unsigned archive and becomes immutable when first published; the first signed
+candidate is planned for 3.0.1 after project approval and a successful
+test-signing pass.
+
+The trusted workflow uses a deterministic build, an exact signing allowlist,
+post-signing verification, SHA-256 manifests and GitHub provenance
+attestations. See the complete [Code signing policy](CODE_SIGNING_POLICY.md).
 
 ## Independence
 

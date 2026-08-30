@@ -1,6 +1,72 @@
 MSI CLAW INTEL VRR RANGE FIX - CHANGELOG
 ========================================
 
+3.0.0 - 2026-08-23
+------------------
+- Adds RUN_FULL_SUPPORT_DIAGNOSTIC.bat with a localized privacy/support
+  questionnaire, exact Windows origin and modification documentation, incident
+  reproduction and targeted read-only system measurements.
+- Makes the questionnaire context-sensitive, skips irrelevant stock/custom/CRU
+  follow-ups and accepts every single-choice number immediately without Enter.
+- Treats the tools-ever-used list as authoritative: no CRU selection means no
+  duplicate CRU-history question; CRU selection asks only for reset/restart.
+- Classifies full support, documented custom Windows review, undocumented or
+  contradictory custom Windows, conflicting VRR/EDID tools, partial collection
+  and privacy validation failures.
+- Adds offline whitelist diagnostics for relevant Windows policy/service/ACL,
+  known modification tools, Intel display state and ClawLab health/recovery.
+  It does not inventory general software or inspect personal files.
+- Classifies a sole signed, byte-identical Microsoft Gaming Services proxy
+  cleanup as informational while retaining restart warnings for every other
+  pending operation. Raw pending-operation paths are never exported.
+- Replaces the PC name with CLAW_<MODEL>_1 and anonymizes users, paths, SIDs,
+  GUIDs, e-mail, IP, MAC and product keys. ZIP creation is blocked unless the
+  final privacy scan passes.
+- Keeps stable MSI enums, source labels and tool names intact when a PC uses a
+  short OEM-style name, while still anonymizing the actual identity field.
+- Preserves dotted application versions as VERSION_... diagnostic tokens
+  instead of falsely treating them as IP addresses; real IP data stays hidden.
+- Adds local preview, support summary, consistency report, privacy report and a
+  SHA-256 manifest. There is no telemetry, network access or automatic upload.
+- Extends all 34 languages and includes complete support/privacy documentation
+  and cross-shell diagnostic/privacy regression tests.
+- Removes the cursor helper's unreliable 30-second Explorer-shell gate. It now
+  waits only for DWM for at most 1.5 seconds, starts a 60-second autonomous
+  warm-up without a mouse, observes foreground/focus events, and ignores hidden
+  mouse packets that previously could cancel startup activity.
+- Keeps the tiny desktop surface active only while Steam or Steam Big Picture
+  owns the foreground window, preventing its idle shell from oscillating between
+  the VRR floor and ceiling. The hold ends when a game or another application
+  takes foreground; there is no background polling, game inspection or injection.
+- Suppresses non-Steam foreground/focus wakes while the system cursor is hidden.
+  Controller-only changes are still counted but cannot repeatedly force subtle
+  helper-driven VRR floor/ceiling brightness transitions.
+- Uses DXGI Present(0,0) plus a private high-resolution waitable-timer pacer at
+  the exact managed maximum (120/144/165/180/192 Hz), avoiding feedback with
+  the current VRR floor. Runtime schema 5 verifies cadence and suppression.
+- Adds a PresentMon-verified scope contract: the helper covers DWM-composed
+  desktop surfaces and does not override application-owned Independent Flip or
+  MPO swap chains. A reference Steam CEF surface can stay near 60 Hz for about
+  six seconds even though the helper is already presenting near 120 Hz.
+- Fixes the cursor-engine-only updater reading an install-only disposition.
+  Helper maintenance now completes without changing VRR, EDID or Intel LFC.
+- Adds fail-closed same-profile migration from recognized 1.0.0 to 2.3.0
+  states, including an exact confirmed experimental profile when its source
+  release shipped that mode. Historical schemas are verified and converted
+  without replacing original Intel values; pre-managed/pre-LFC releases require
+  extra exact-state proof. Cross-profile and unconfirmed trial states require
+  Restore.
+- Explicitly selects Windows 120 Hz for stable profiles and the chosen
+  144/165/180/192 Hz maximum for confirmed experimental profiles.
+- Binds the independently read active registry EDID hash before status and
+  same-profile migration, preventing a missing ReportedEdidSha256 property from
+  stopping a valid update.
+- Documents Special K LFC xN as a VBlank/mean-FPS heuristic rather than direct
+  Intel flag readback. An x2 report at 33 FPS requires a controlled 32-35 FPS
+  Special-K-off/on comparison before any LFC code change.
+- Keeps transactional recovery, exact EDID validation and anti-cheat-safe global
+  display behavior. Stable profiles remain 30-120 and 48-120; LFC remains 2.0.7.
+
 2.3.0 - 2026-08-22
 ------------------
 - Adds a strict A1M / Claw 7 AI+ fallback for the exact pinned TMA2027 OEM

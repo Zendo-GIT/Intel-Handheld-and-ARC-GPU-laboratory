@@ -15,6 +15,16 @@ $coordinatorPath = Join-Path $runtimeRoot 'ClawLab-VRR-Transaction.ps1'
 $vrr = [IO.File]::ReadAllText($vrrPath, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
 $lfc = [IO.File]::ReadAllText($lfcPath, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
 $coordinator = [IO.File]::ReadAllText($coordinatorPath, [Text.Encoding]::UTF8).Replace("`r`n", "`n")
+$cursorSourceRoot = if (Test-Path -LiteralPath (Join-Path $root 'SOURCE\CursorRefreshHelper') -PathType Container) {
+    Join-Path $root 'SOURCE\CursorRefreshHelper'
+}
+else { Join-Path $PSScriptRoot 'CursorRefreshHelper' }
+$cursorWpf = [IO.File]::ReadAllText(
+    (Join-Path $cursorSourceRoot 'ClawLabCursorRefreshHelperWpf.cs'),
+    [Text.Encoding]::UTF8).Replace("`r`n", "`n")
+$cursorNative = [IO.File]::ReadAllText(
+    (Join-Path $cursorSourceRoot 'ClawLabCursorRefreshNativeDxgi.cs'),
+    [Text.Encoding]::UTF8).Replace("`r`n", "`n")
 
 function Assert-Contains {
     param(
@@ -92,6 +102,103 @@ foreach ($cursorTaskMarker in @(
     )) {
     Assert-Contains -Text $cursorTaskSpec -Needle $cursorTaskMarker `
         -Message "The direct Cursor Refresh logon task is missing: $cursorTaskMarker"
+}
+Assert-NotContains -Text $cursorTaskSpec -Needle '-TriggerDelaySeconds' `
+    -Message 'The direct Cursor Refresh logon task reintroduced a startup delay.'
+
+foreach ($startupMarker in @(
+        'WaitForDesktopComposition();',
+        'TimeSpan.FromMilliseconds(1500)',
+        'Stopwatch.Frequency * 60000L / 1000L',
+        'WmClawLabDesktopActivity',
+        'DesktopActivityHook',
+        'UpdateForegroundSteamHold',
+        'IsSteamClientWindow',
+        '!foregroundSteamHold',
+        'suppressedDesktopActivityEvents++',
+        'TryGetManagedMaximumRefreshHz'
+    )) {
+    Assert-Contains -Text $cursorWpf -Needle $startupMarker `
+        -Message "The controller-first WPF startup path is missing: $startupMarker"
+}
+Assert-NotContains -Text $cursorWpf -Needle 'GetShellWindow()' `
+    -Message 'The Cursor Refresh Engine still waits for a classic Explorer shell.'
+
+foreach ($nativeWakeMarker in @(
+        'EventSystemForeground = 0x0003',
+        'EventObjectFocus = 0x8005',
+        'WineventSkipOwnProcess',
+        'NativeMethods.PostMessage(',
+        'SuppressedMouseEvents=',
+        'DesktopActivityHooks=',
+        'PresentationScope=DWM_COMPOSED_DESKTOP_SURFACES',
+        'IndependentFlipPolicy=APPLICATION_OWNED_NO_OVERRIDE',
+        'STARTUP_RESYNC_VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD',
+        'ForegroundShellHold=STEAM_CLIENT_ONLY',
+        'ControllerHiddenPolicy=STEAM_HOLD_ONLY',
+        'SuppressedDesktopActivityEvents=',
+        'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM',
+        'MANAGED_PROFILE_EXPECTED_MAXIMUM',
+        'HIGH_RES_WAITABLE_TIMER',
+        'present(swapChain, 0, 0)',
+        'IsSteamClientWindow',
+        'foregroundSteamHold',
+        'foregroundSteamWindow',
+        'GetForegroundWindow()'
+    )) {
+    Assert-Contains -Text $cursorNative -Needle $nativeWakeMarker `
+        -Message "The mouse-independent native wake path is missing: $nativeWakeMarker"
+}
+$nativeWindowProcedure = Get-Region -Text $cursorNative `
+    -Start 'private IntPtr WindowProcedure(' `
+    -End 'private static bool IsSystemCursorVisible()'
+Assert-Contains -Text $nativeWindowProcedure -Needle 'suppressedMouseEvents++;' `
+    -Message 'Hidden mouse packets are no longer recorded as suppressed.'
+Assert-NotContains -Text $nativeWindowProcedure -Needle 'activityUntil = 0' `
+    -Message 'A hidden mouse packet can still cancel the autonomous startup warm-up.'
+$desktopTail = Get-Region -Text $cursorNative `
+    -Start 'private void ActivateDesktopTail()' `
+    -End 'private void ExtendActivityUntil('
+Assert-Ordered -Text $desktopTail -Needles @(
+    'desktopActivityEvents++;',
+    'if (!foregroundSteamHold && !IsSystemCursorVisible())',
+    'suppressedDesktopActivityEvents++;',
+    'return;',
+    'ExtendActivityUntil('
+) -Message 'Hidden controller-only focus changes must be measured and suppressed before waking the native presenter.'
+
+foreach ($helperRecordMarker in @(
+        "StartupGate = 'DWM_COMPOSITION_ONLY_MAX_1500_MS'",
+        "StartupWarmup = 'AUTONOMOUS_60_SECONDS'",
+        "WakeSources = 'VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD'",
+        "ForegroundShellHold = 'STEAM_CLIENT_ONLY'",
+        "ControllerHiddenPolicy = 'STEAM_HOLD_ONLY'",
+        "FrameCadence = 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM'",
+        "FrameCadenceTarget = 'MANAGED_PROFILE_EXPECTED_MAXIMUM'",
+        "PresentationScope = 'DWM_COMPOSED_DESKTOP_SURFACES'",
+        "IndependentFlipPolicy = 'APPLICATION_OWNED_NO_OVERRIDE'"
+    )) {
+    Assert-Contains -Text $vrr -Needle $helperRecordMarker `
+        -Message "The installed Cursor Refresh identity is missing: $helperRecordMarker"
+}
+$cursorRuntimeVerification = Get-Region -Text $vrr `
+    -Start 'function Get-CursorRefreshRuntimeState {' `
+    -End 'function Stop-CursorRefreshHelper {'
+foreach ($runtimeMarker in @(
+        "[int]`$runtime.SchemaVersion -ne 5",
+        "[string]`$runtime.StartupGate -ne 'COMPOSITION_ONLY_MAX_1500_MS'",
+        "[string]`$runtime.WakeSources -ne 'STARTUP_RESYNC_VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD'",
+        "[string]`$runtime.DesktopActivityHooks -ne 'FOREGROUND_AND_FOCUS'",
+        "[string]`$runtime.PresentationScope -ne 'DWM_COMPOSED_DESKTOP_SURFACES'",
+        "[string]`$runtime.IndependentFlipPolicy -ne 'APPLICATION_OWNED_NO_OVERRIDE'",
+        "[string]`$runtime.ForegroundShellHold -ne 'STEAM_CLIENT_ONLY'",
+        "[string]`$runtime.ControllerHiddenPolicy -ne 'STEAM_HOLD_ONLY'",
+        "[string]`$runtime.FrameCadenceTargetSource -ne 'MANAGED_PROFILE_EXPECTED_MAXIMUM'",
+        "[string]`$runtime.FrameCadence -eq 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM'",
+        "[string]`$runtime.PresentSyncInterval -eq '0'"
+    )) {
+    Assert-Contains -Text $cursorRuntimeVerification -Needle $runtimeMarker `
+        -Message "Cursor runtime health does not verify: $runtimeMarker"
 }
 
 $cursorStart = Get-Region -Text $vrr `
@@ -409,4 +516,10 @@ $intelStartupRestoreDefinition = Get-Region -Text $vrr `
     DriverOrder = 'VRR_VERIFY_THEN_LFC'
     ObservationPersistence = 'NONE_UNTIL_CONFIRMATION'
     IntelStartupMigration = 'SIGNED_CANONICAL_ONLY'
+    CursorStartupGate = 'DWM_ONLY_MAX_1500_MS'
+    CursorWarmup = 'AUTONOMOUS_60_SECONDS'
+    CursorWakeSources = 'VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD'
+    CursorForegroundShellHold = 'STEAM_CLIENT_ONLY'
+    CursorHiddenPolicy = 'STEAM_HOLD_ONLY'
+    CursorFrameCadence = 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM'
 }

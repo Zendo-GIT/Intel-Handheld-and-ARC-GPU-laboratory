@@ -6,7 +6,7 @@ MSI Claw Intel VRR Range and LFC Fix
 
 ## Version
 
-2.3.0
+3.0.0
 
 ## Short description
 
@@ -16,7 +16,7 @@ experimental display-overclock trials.
 
 ## Description
 
-ClawLab 2.3.0 corrects the Intel refresh-multiplication/LFC behavior that can
+ClawLab 3.0.0 corrects the Intel refresh-multiplication/LFC behavior that can
 turn values such as 60 FPS into 120 Hz while preserving exact restoration of
 the original driver state. It supports only pinned internal-panel definitions
 used by MSI Claw A1M, Claw 7 AI+, Claw 8 AI+ and Claw 8 EX AI+.
@@ -29,17 +29,30 @@ slower Intel startup pass. The running engine is resynchronized in place after
 final VRR/LFC verification and blocks on kernel events at idle. WPF remains an
 automatic helper-only compatibility fallback.
 
+The 3.0 engine uses an independent cadence paced to the managed profile maximum
+instead of following the current VRR floor. It holds idle controller-first
+Steam continuously, while hidden non-Steam focus changes are suppressed to
+reduce unnecessary floor/ceiling transitions and subtle brightness flicker.
+
 `UPDATE_CURSOR_REFRESH_ENGINE.bat` repairs or upgrades only this desktop
-engine on an already verified 2.3.0 installation. It preserves the current
+engine on an already verified 3.0.0 installation. It preserves the current
 30–120, 48–120 or confirmed experimental profile and the Intel LFC state; no
 profile restore, reinstallation, overclock retest or Windows restart is needed.
 
-Version 2.3.0 adds a single public operation coordinator: VRR, Intel LFC,
+Version 3.0.0 adds a single public operation coordinator: VRR, Intel LFC,
 backups and startup persistence are verified together across one initial UAC
 boundary, and an incomplete installation is rolled back instead of being
 reported as successful. Task Scheduler registration now uses exact COM
 readback and semantic validation, fixing the collected “startup reapply task
 could not be verified” failure.
+
+For support, run `RUN_FULL_SUPPORT_DIAGNOSTIC.bat`. Its localized questionnaire
+records the exact Windows source, custom build/preset/modifications, known
+VRR/EDID/system tools and reproduction steps. Targeted read-only collection is
+offline and does not inventory general software or inspect personal files. The
+PC is anonymized as `CLAW_<MODEL>_1`; identities, paths and sensitive patterns
+are removed, and a fail-closed scan must pass before the user can create the
+local ZIP. ClawLab performs no telemetry or automatic upload.
 
 The optional `EXPERIMENTAL` folder adds 48–144 Hz as Stable Experimental,
 validated on one Claw 8 AI+ Polar Tempest Edition. 48–165 and 48–180 have
@@ -74,7 +87,7 @@ standard profiles manually, so the installer tries Intel `RECOMMENDED`, verifies
 fresh readback, and falls back to `EXCELLENT` if the driver silently retains
 `CUSTOM`. Only a standard profile confirmed by the driver is saved. The only
 exception is the exact pinned TMA2027 OEM `CUSTOM 30–120` state observed on
-Claw A1M and Claw 7 AI+. Version 2.3.0 may preserve it without a rejected Intel
+Claw A1M and Claw 7 AI+. Version 3.0.0 may preserve it without a rejected Intel
 setter only for the stable 30–120 installer, from 1920×1080 at 120 Hz, after
 strict panel, timing, telemetry and direct-driver verification. It never
 creates a 15 or 24 Hz profile. On TMA2027, the reported `24–120` value is Intel
@@ -83,15 +96,18 @@ recognized only after an exact managed 30 Hz profile is independently verified.
 
 Changing to any different ClawLab profile always requires a successful
 `RESTORE_ORIGINAL_VRR.bat` and restart first. The package refuses mixed states.
-Only an exact same stable 2.3.0 profile can be repaired in place after a narrowly
-recognized driver reset or missing managed task/payload. Panel, EDID, mode and
-both original backups must still match; a failed repair preserves them.
+An exact same stable or fully confirmed experimental profile from a recognized
+ClawLab release (1.0.0 through 3.0.0) can be migrated/repaired in place only
+when that release shipped the requested mode and after exact panel, EDID, Intel
+range, completed-trial and original-backup verification. Historical schemas are
+converted and current VRR/LFC/helper components are installed without replacing
+the saved original Intel profile. A confirmed experimental reinstall does not
+repeat its overclock trial. A different profile, pending/unconfirmed/failed
+trial, unknown version or unverifiable state requires Restore. Do not use
+Factory Reset for a normal upgrade.
 
-When upgrading from 2.2.1 or any older managed release, first run
-`RECOVERY\RESTORE_ORIGINAL_VRR.bat` from that older extracted package and
-restart Windows. Then extract 2.3.0 into a new folder and install the desired
-profile. Do not use Factory Reset for a normal upgrade. Version 2.3.0 detects
-an older managed state and refuses installation until this restore is complete.
+Stable profiles force Windows to 120 Hz. Confirmed experimental profiles force
+Windows to their chosen 144, 165, 180 or 192 Hz maximum, including after sign-in.
 
 The public interface automatically follows the Windows display language in 34
 languages, with English as a safe fallback. `SELECT_LANGUAGE.bat` can save a

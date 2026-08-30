@@ -20,3 +20,6 @@ Kena/
 Inazuma/
 Publish-Ready/
 .local-tools/
+
+# Local SignPath test output. Signed public artifacts come from GitHub Actions.
+signing/SignPath-ClawLab/out/

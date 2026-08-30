@@ -7,7 +7,7 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$TheIsleVersion = '1.0.0',
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$VrrVersion = '2.3.0',
+    [string]$VrrVersion = '3.0.0',
     [switch]$SkipValidation
 )
 
@@ -20,12 +20,22 @@ if (-not $SkipValidation) {
 }
 
 $builders = @(
-    [pscustomobject]@{ Path = 'games\jurassic-world-evolution-3\tools\Build-Release.ps1'; Version = $Version },
-    [pscustomobject]@{ Path = 'games\kena-bridge-of-spirits\tools\Build-Release.ps1'; Version = $Version },
-    [pscustomobject]@{ Path = 'games\inazuma-eleven-victory-road\tools\Build-Release.ps1'; Version = $IevrVersion },
-    [pscustomobject]@{ Path = 'games\the-isle-evrima\tools\Build-Release.ps1'; Version = $TheIsleVersion },
-    [pscustomobject]@{ Path = 'utilities\msi-claw-8-intel-vrr-range-fix\tools\Build-Release.ps1'; Version = $VrrVersion }
+    [pscustomobject]@{ Path = 'games\jurassic-world-evolution-3\tools\Build-Release.ps1'; Version = $Version; Deterministic = $false },
+    [pscustomobject]@{ Path = 'games\kena-bridge-of-spirits\tools\Build-Release.ps1'; Version = $Version; Deterministic = $false },
+    [pscustomobject]@{ Path = 'games\inazuma-eleven-victory-road\tools\Build-Release.ps1'; Version = $IevrVersion; Deterministic = $false },
+    [pscustomobject]@{ Path = 'games\the-isle-evrima\tools\Build-Release.ps1'; Version = $TheIsleVersion; Deterministic = $false },
+    [pscustomobject]@{ Path = 'utilities\msi-claw-8-intel-vrr-range-fix\tools\Build-Release.ps1'; Version = $VrrVersion; Deterministic = $true }
 )
+
+$roslynBootstrap = Join-Path $repositoryRoot 'signing\SignPath-ClawLab\scripts\Install-PinnedRoslyn.ps1'
+if (-not (Test-Path -LiteralPath $roslynBootstrap -PathType Leaf)) {
+    throw 'The pinned Roslyn bootstrap required by the VRR release is missing.'
+}
+$roslyn = & $roslynBootstrap
+if ([string]$roslyn.Result -ne 'PASS') {
+    throw 'The pinned Roslyn bootstrap did not pass.'
+}
+$roslyn | Out-Host
 
 $results = foreach ($definition in $builders) {
     $relativePath = [string]$definition.Path
@@ -33,7 +43,12 @@ $results = foreach ($definition in $builders) {
     if (-not (Test-Path -LiteralPath $builder -PathType Leaf)) {
         throw "Release builder missing: $relativePath"
     }
-    & $builder -Version ([string]$definition.Version)
+    if ([bool]$definition.Deterministic) {
+        & $builder -Version ([string]$definition.Version) -RequireDeterministicBuild
+    }
+    else {
+        & $builder -Version ([string]$definition.Version)
+    }
 }
 
 $distRoot = Join-Path $repositoryRoot 'dist'

@@ -10,6 +10,44 @@ From a Windows PowerShell prompt at the repository root:
 
 The command validates the repository and invokes every pinned game and system-utility release builder. Each project keeps its own ignored `dist` directory, and the final ZIPs are also collected in the root `dist` directory with individual `.sha256.txt` files and a shared `SHA256SUMS.txt` manifest.
 
+## Signed ClawLab VRR releases
+
+Release `3.0.0` is the designated unsigned release. Before its first public
+publication, build it from the final reviewed source, validate the resulting
+archive and record its SHA-256. Once published, do not rebuild it, replace its
+assets or imply that it carries a later signature. Starting with the planned
+`3.0.1`, the canonical signed artifact must come from
+`.github/workflows/clawlab-vrr-signpath-release.yml`, not from a maintainer's
+local `dist` folder.
+
+For a production signed release:
+
+1. Complete the full repository validation and merge the exact release commit
+   into `master`.
+2. Confirm the version in source, documentation and release notes, then create
+   and push the exact tag `claw-vrr-vX.Y.Z` from that commit.
+3. Open the resulting **ClawLab VRR signed release** workflow and record its URL.
+4. Review and manually approve the corresponding production request in
+   SignPath. Never approve an unexpected commit, tag, version, file count or
+   signing-request origin.
+5. Download the `clawlab-vrr-X.Y.Z-signed` GitHub Actions artifact. Verify the
+   ZIP and checksum with
+   `signing/SignPath-ClawLab/scripts/Verify-SignedRelease.ps1`.
+6. Create the GitHub Release from the existing tag and upload only the verified
+   signed ZIP and its `.sha256.txt` file. Preserve the workflow and SignPath
+   request IDs in the release checklist.
+7. From another machine or clean directory, verify the public download,
+   Authenticode publisher `SignPath Foundation`, timestamps, internal manifest,
+   checksum and GitHub attestation.
+
+The workflow can upload to an already existing release only when repository
+variable `CLAWLAB_PUBLISH_SIGNED_RELEASE` is deliberately set to `true`.
+Keep it `false` during onboarding and initial test signing so publication
+always remains a separate human decision.
+
+The complete onboarding and operational guide is
+[`signing/SignPath-ClawLab/TUTORIEL_COMPLET.md`](../signing/SignPath-ClawLab/TUTORIEL_COMPLET.md).
+
 ## GitHub release naming
 
 Use game-scoped tags so versions can evolve independently:
@@ -27,6 +65,9 @@ Use game-scoped tags so versions can evolve independently:
 - `claw-vrr-v2.1.2`
 - `claw-vrr-v2.2.0`
 - `claw-vrr-v2.2.1`
+- `claw-vrr-v2.3.0`
+- `claw-vrr-v3.0.0`
+- future signed releases: `claw-vrr-v3.0.1` and later
 
 Attach only the matching ZIP and checksum from `dist`. Do not attach the entire repository, source captures, backups, or publication workspace.
 
@@ -49,6 +90,8 @@ Push the repository first, then create these releases from the GitHub **Releases
 | `claw-vrr-v2.1.2` | `MSI Claw Intel VRR Range Fix 2.1.2` | `MSI-Claw-Intel-VRR-Range-Fix-2.1.2.zip` and its `.sha256.txt` file |
 | `claw-vrr-v2.2.0` | `MSI Claw Intel VRR Range Fix 2.2.0` | `MSI-Claw-Intel-VRR-Range-Fix-2.2.0.zip` and its `.sha256.txt` file |
 | `claw-vrr-v2.2.1` | `MSI Claw Intel VRR Range Fix 2.2.1` | `MSI-Claw-Intel-VRR-Range-Fix-2.2.1.zip` and its `.sha256.txt` file |
+| `claw-vrr-v2.3.0` | `MSI Claw Intel VRR Range Fix 2.3.0` | `MSI-Claw-Intel-VRR-Range-Fix-2.3.0.zip` and its `.sha256.txt` file |
+| `claw-vrr-v3.0.0` | `MSI Claw Intel VRR Range Fix 3.0.0 — Controller-First Refresh, Direct Upgrades & Private Diagnostics` | `MSI-Claw-Intel-VRR-Range-Fix-3.0.0.zip` and its `.sha256.txt` file |
 
 For each release:
 

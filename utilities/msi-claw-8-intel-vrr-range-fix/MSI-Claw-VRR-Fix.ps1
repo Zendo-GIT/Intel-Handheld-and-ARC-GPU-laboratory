@@ -4,6 +4,8 @@ param(
         'Status', 'Install48', 'Install30', 'Repair48', 'Repair30',
         'Install48_144', 'Install48_165', 'Install48_180', 'Install48_192',
         'Install30_144', 'Install30_165', 'Install30_180', 'Install30_192',
+        'Repair48_144', 'Repair48_165', 'Repair48_180', 'Repair48_192',
+        'Repair30_144', 'Repair30_165', 'Repair30_180', 'Repair30_192',
         'ApplyExperimentalTrial', 'VerifyExperimentalTrial', 'ConfirmExperimentalTrial', 'SetSafe120ForTrial',
         'Restore', 'RestoreGuardedTrial', 'RecoverOrphanedDefaultState', 'FactoryReset', 'EmergencyRestoreEdid',
         'UpdateCursorRefresh', 'ApplyStartup'
@@ -17,7 +19,32 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$fixVersion = '2.3.0'
+$fixVersion = '3.0.0'
+$sameProfileUpgradeSourceVersions = @(
+    '1.0.0', '1.0.1', '1.0.2', '1.0.3',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3',
+    '2.1.0', '2.1.1', '2.1.2',
+    '2.2.0', '2.2.1', '2.3.0'
+)
+$preManagedRecordUpgradeVersions = @('1.0.0', '1.0.1')
+$experimentalUpgradeModesByVersion = @{
+    '1.0.2' = @('CLAWLAB_48_144')
+    '1.0.3' = @('CLAWLAB_48_144')
+    '2.0.0' = @('CLAWLAB_48_144', 'CLAWLAB_30_144')
+    '2.0.1' = @('CLAWLAB_48_144', 'CLAWLAB_30_144')
+    '2.2.0' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180'
+    )
+    '2.2.1' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180', 'CLAWLAB_48_192',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180', 'CLAWLAB_30_192'
+    )
+    '2.3.0' = @(
+        'CLAWLAB_48_144', 'CLAWLAB_48_165', 'CLAWLAB_48_180', 'CLAWLAB_48_192',
+        'CLAWLAB_30_144', 'CLAWLAB_30_165', 'CLAWLAB_30_180', 'CLAWLAB_30_192'
+    )
+}
 $targetMinimumHz = 48.0
 $experimentalMinimumHz = 30.0
 $targetMaximumHz = 120.0
@@ -71,6 +98,7 @@ $intelStartupRegistryPath = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\M
 $intelStartupValueName = 'Intel' + [char]0x00AE + ' Graphics Software'
 $script:intelStartupIdentityRenewed = $false
 $script:activePanelDefinition = $null
+$script:activePanel = $null
 $script:activeEdidNormalization = 'NOT_READ'
 $script:activeEdidSourceLength = 0
 $displayTransactionMutexName = 'Global\ClawLab.VRR.DisplayTransaction'
@@ -80,7 +108,10 @@ $script:startupApplyMutex = $null
 $script:intelGraphicsLaunchWarning = $null
 $script:cursorRefreshLaunchWarning = $null
 $script:normalizationCompensationContext = $null
-$protectedRuntimeRoot = Join-Path $env:ProgramData 'ClawLab-VRR-Privileged\2.3.0'
+$script:sameProfileUpgradeSourceVersion = $null
+$script:sameProfileUpgradeManagedPolicy = $null
+$script:sameProfileUpgradeBaselinePolicy = $null
+$protectedRuntimeRoot = Join-Path $env:ProgramData 'ClawLab-VRR-Privileged\3.0.0'
 $protectedRuntimePayloadNames = @(
     'MSI-Claw-VRR-Fix.ps1',
     'Edid-Normalization.ps1',
@@ -492,6 +523,7 @@ function Get-ValidatedPanel {
         throw "A supported internal panel was not found exactly once. Expected one of: $supported. No display setting was changed."
     }
     $script:activePanelDefinition = $matches[0].Definition
+    $script:activePanel = $matches[0]
     return $matches[0]
 }
 
@@ -1365,7 +1397,172 @@ function Assert-ProfileTransitionAllowed {
     throw "VRR profile switch refused. Current managed state: $($current.Mode) / $($current.State). Run RECOVERY\RESTORE_ORIGINAL_VRR.bat successfully before installing $DesiredMode."
 }
 
-function Assert-StableSameModeRepairAllowed {
+function Test-SameProfileUpgradeVersionSupportsMode {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Mode
+    )
+
+    if ($Version -eq $fixVersion) {
+        return $Mode -in $managedModeNames
+    }
+    if ($Version -notin $sameProfileUpgradeSourceVersions) {
+        return $false
+    }
+    if ($Mode -in @('CLAWLAB_30_120', 'OFFICIAL_48_120')) {
+        return $true
+    }
+    return $experimentalUpgradeModesByVersion.ContainsKey($Version) -and
+        $Mode -in @($experimentalUpgradeModesByVersion[$Version])
+}
+
+function Assert-SameProfileRepairManagedRecordIdentity {
+    param(
+        [Parameter(Mandatory)][object]$Record,
+        [Parameter(Mandatory)][string]$DesiredMode,
+        [Parameter(Mandatory)][object]$Panel
+    )
+
+    foreach ($property in @('SchemaVersion', 'FixVersion', 'Mode', 'InstalledAt')) {
+        if ($property -notin $Record.PSObject.Properties.Name) {
+            throw "Same-profile repair found an incomplete managed record: missing $property."
+        }
+    }
+    $recordVersion = [string]$Record.FixVersion
+    if (-not (Test-SameProfileUpgradeVersionSupportsMode -Version $recordVersion `
+            -Mode $DesiredMode) -or [string]$Record.Mode -ne $DesiredMode) {
+        throw 'Same-profile repair refused the managed record version or mode.'
+    }
+
+    $schema = [int]$Record.SchemaVersion
+    if ($schema -eq 1) {
+        if ($recordVersion -eq $fixVersion -or $recordVersion -eq '2.3.0') {
+            throw 'Same-profile repair refused a release whose managed-record schema is older than its declared version.'
+        }
+        return [pscustomobject]@{
+            Version = $recordVersion
+            SchemaVersion = $schema
+            ArcSyncPolicy = $null
+            StrongPanelIdentity = $false
+        }
+    }
+
+    if ($schema -ne 2) {
+        throw "Same-profile repair does not recognize managed-record schema $schema."
+    }
+    foreach ($property in @('PanelKey', 'ArcSyncPolicy', 'ExpectedMinimumHz', 'ExpectedMaximumHz')) {
+        if ($property -notin $Record.PSObject.Properties.Name) {
+            throw "Same-profile repair found an incomplete schema-2 managed record: missing $property."
+        }
+    }
+    if ([string]$Record.PanelKey -ne [string]$Panel.Definition.Key) {
+        throw 'Same-profile repair found a managed record that belongs to another validated panel.'
+    }
+    $expected = Get-ManagedModeExpectedRange -Mode $DesiredMode
+    if (-not (Test-ClawLabFrequencyEqual -Left ([float]$Record.ExpectedMinimumHz) `
+                -Right ([float]$expected.MinimumHz)) -or
+        -not (Test-ClawLabFrequencyEqual -Left ([float]$Record.ExpectedMaximumHz) `
+                -Right ([float]$expected.MaximumHz))) {
+        throw 'Same-profile repair found a managed record whose range does not match its mode.'
+    }
+    $policy = [string]$Record.ArcSyncPolicy
+    $policyValid = $policy -eq 'INTEL_EXCELLENT_REQUIRED' -or
+        ($policy -eq 'TMA2027_PRESERVE_EXACT_CUSTOM_30_120' -and
+            [string]$Panel.Definition.Key -eq 'CLAW_A1M_CLAW_7_AI_PLUS' -and
+            $DesiredMode -eq 'CLAWLAB_30_120')
+    if (-not $policyValid) {
+        throw 'Same-profile repair found an invalid managed Arc Sync policy.'
+    }
+    return [pscustomobject]@{
+        Version = $recordVersion
+        SchemaVersion = $schema
+        ArcSyncPolicy = $policy
+        StrongPanelIdentity = $true
+    }
+}
+
+function Get-CustomEdidRecordForSameProfileRepair {
+    param(
+        [AllowNull()][object]$ManagedRecord,
+        [Parameter(Mandatory)][object]$Panel,
+        [Parameter(Mandatory)][object]$OverrideState,
+        [Parameter(Mandatory)][string]$DesiredMode,
+        [Parameter(Mandatory)][string]$SourceVersion,
+        [Parameter(Mandatory)][string]$ArcSyncPolicy,
+        [Parameter(Mandatory)][string]$BaselinePolicy
+    )
+
+    if (-not (Test-Path -LiteralPath $experimentalStatePath -PathType Leaf)) {
+        throw 'The same-profile repair is missing its custom EDID state record.'
+    }
+    $record = [IO.File]::ReadAllText($experimentalStatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    foreach ($property in @(
+            'SchemaVersion', 'FixVersion', 'PanelInstanceId', 'RegistryPath', 'PhysicalEdidSha256',
+            'ExperimentalEdidSha256', 'ExperimentalMinimumHz', 'MaximumHz'
+        )) {
+        if ($property -notin $record.PSObject.Properties.Name) {
+            throw "The same-profile custom EDID record is incomplete: missing $property."
+        }
+    }
+    $schema = [int]$record.SchemaVersion
+    $recordVersion = [string]$record.FixVersion
+    $recordInstanceId = [string]$record.PanelInstanceId
+    $expectedPanelInstancePrefix = "DISPLAY\$($Panel.Definition.Manufacturer)$($Panel.Definition.ProductCode)\"
+    $expectedRecordRegistryPath = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\$recordInstanceId\Device Parameters\EDID_OVERRIDE"
+    $expected = Get-ManagedModeExpectedRange -Mode $DesiredMode
+    if ($schema -lt 1 -or $schema -gt 4 -or
+        $recordVersion -notin @($SourceVersion, $fixVersion) -or
+        -not (Test-SameProfileUpgradeVersionSupportsMode -Version $recordVersion -Mode $DesiredMode) -or
+        -not $recordInstanceId.StartsWith($expectedPanelInstancePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        -not ([string]$record.RegistryPath).Equals($expectedRecordRegistryPath, [StringComparison]::OrdinalIgnoreCase) -or
+        [string]$record.PhysicalEdidSha256 -ne [string]$Panel.Definition.PhysicalEdidSha256 -or
+        [string]$OverrideState.State -ne $DesiredMode -or
+        $null -eq $OverrideState.Variant -or
+        [string]$record.ExperimentalEdidSha256 -ne [string]$OverrideState.Variant.Sha256 -or
+        -not (Test-ClawLabFrequencyEqual -Left ([float]$record.ExperimentalMinimumHz) `
+            -Right ([float]$expected.MinimumHz)) -or
+        -not (Test-ClawLabFrequencyEqual -Left ([float]$record.MaximumHz) `
+            -Right ([float]$expected.MaximumHz))) {
+        throw 'The same-profile custom EDID record does not match the active panel, override, policy or range.'
+    }
+    if ('Mode' -in $record.PSObject.Properties.Name -and
+        [string]$record.Mode -ne $DesiredMode) {
+        throw 'The custom EDID record identifies another profile.'
+    }
+    if ($null -ne $ManagedRecord -and [string]$ManagedRecord.Mode -ne $DesiredMode) {
+        throw 'The custom EDID record does not match its managed profile.'
+    }
+    if ('PanelKey' -in $record.PSObject.Properties.Name -and
+        [string]$record.PanelKey -ne [string]$Panel.Definition.Key) {
+        throw 'The custom EDID record belongs to another panel family.'
+    }
+    if ('Block0Sha256' -in $record.PSObject.Properties.Name -and
+        [string]$record.Block0Sha256 -ne [string]$OverrideState.Variant.Block0Sha256) {
+        throw 'The custom EDID record block-0 identity is not the active ClawLab override.'
+    }
+    if ('Block1Sha256' -in $record.PSObject.Properties.Name) {
+        $expectedBlock1 = [string]$OverrideState.Variant.Block1Sha256
+        if ([string]$record.Block1Sha256 -ne $expectedBlock1) {
+            throw 'The custom EDID record block-1 identity is not the active ClawLab override.'
+        }
+    }
+    if ('ArcSyncPolicy' -in $record.PSObject.Properties.Name -and
+        [string]$record.ArcSyncPolicy -ne $ArcSyncPolicy) {
+        throw 'The custom EDID record has an incompatible Arc Sync policy.'
+    }
+    if ('OriginalBaselinePolicy' -in $record.PSObject.Properties.Name -and
+        [string]$record.OriginalBaselinePolicy -ne $BaselinePolicy) {
+        throw 'The custom EDID record has an incompatible original baseline policy.'
+    }
+    $isOverclock = Test-IsExperimentalOverclockMode -Mode $DesiredMode
+    if ('RequiresGuardedTrial' -in $record.PSObject.Properties.Name -and
+        [bool]$record.RequiresGuardedTrial -ne $isOverclock) {
+        throw 'The custom EDID record has an invalid guarded-trial classification.'
+    }
+    return $record
+}
+
+function Assert-SameModeRepairAllowed {
     param(
         [Parameter(Mandatory)][object]$OverrideState,
         [Parameter(Mandatory)][string]$DesiredMode,
@@ -1378,26 +1575,74 @@ function Assert-StableSameModeRepairAllowed {
     if (-not $repairPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Private same-profile repair must be invoked by the already elevated ClawLab transaction coordinator.'
     }
-    if ($DesiredMode -notin @('CLAWLAB_30_120', 'OFFICIAL_48_120')) {
-        throw 'Internal same-profile repair is restricted to the stable 30-120 and 48-120 modes.'
+    if ($DesiredMode -notin $managedModeNames) {
+        throw 'Internal same-profile repair received an unsupported managed mode.'
     }
-    $expectedOverride = if ($DesiredMode -eq 'CLAWLAB_30_120') { 'CLAWLAB_30_120' } else { 'NONE' }
+    $expectedOverride = if ($DesiredMode -eq 'OFFICIAL_48_120') { 'NONE' } else { $DesiredMode }
+    $record = Get-ManagedModeRecord
+    $recordIdentity = if ($null -ne $record) {
+        Assert-SameProfileRepairManagedRecordIdentity -Record $record `
+            -DesiredMode $DesiredMode -Panel $Panel
+    }
+    else {
+        $null
+    }
+    $original = Get-OriginalProfile -AllowSameProfileUpgradeSource
+    if ($null -eq $original) {
+        throw 'Same-profile repair has no verifiable original Intel profile backup.'
+    }
+    $recordVersion = if ($null -ne $recordIdentity) {
+        [string]$recordIdentity.Version
+    }
+    else {
+        [string]$original.FixVersion
+    }
+    if ($null -eq $recordIdentity -and $recordVersion -notin $preManagedRecordUpgradeVersions) {
+        throw 'Same-profile repair has no managed record and is not one of the two proven pre-record ClawLab releases.'
+    }
+    if (-not (Test-SameProfileUpgradeVersionSupportsMode -Version $recordVersion `
+            -Mode $DesiredMode)) {
+        throw 'Same-profile repair refused a release that never supported this exact profile.'
+    }
+    if ([string]$original.PanelKey -ne [string]$Panel.Definition.Key -or
+        [string]$original.PhysicalEdidSha256 -ne [string]$Panel.Definition.PhysicalEdidSha256) {
+        throw 'Same-profile repair could not bind the original-profile backup to the active validated panel.'
+    }
+    $baselinePolicy = [string]$original.BaselinePolicy
+    $managedPolicy = if ($baselinePolicy -eq 'TMA2027_VERIFIED_CUSTOM_30_120') {
+        'TMA2027_PRESERVE_EXACT_CUSTOM_30_120'
+    }
+    else {
+        'INTEL_EXCELLENT_REQUIRED'
+    }
+    if ($null -ne $recordIdentity -and
+        -not [string]::IsNullOrWhiteSpace([string]$recordIdentity.ArcSyncPolicy) -and
+        [string]$recordIdentity.ArcSyncPolicy -ne $managedPolicy) {
+        throw 'Same-profile repair found conflicting managed-record and original-backup policies.'
+    }
     $current = Get-EffectiveManagedMode -OverrideState $OverrideState
-    if ([string]$current.Mode -ne $DesiredMode -or
-        [string]$current.State -notin @('CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED') -or
+    $allowedManagedStates = if ($recordVersion -eq $fixVersion -and $null -ne $recordIdentity) {
+        @('CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED')
+    }
+    elseif ($null -eq $recordIdentity -and $DesiredMode -eq 'CLAWLAB_30_120') {
+        @('LEGACY_MATCHING_OVERRIDE')
+    }
+    elseif ($null -eq $recordIdentity -and $DesiredMode -eq 'OFFICIAL_48_120') {
+        @('RESTORE_REQUIRED')
+    }
+    else {
+        @('OLDER_VERSION_RESTORE_REQUIRED')
+    }
+    $expectedCurrentMode = if ($null -eq $recordIdentity -and $DesiredMode -eq 'OFFICIAL_48_120') {
+        'LEGACY_MANAGED_STATE'
+    }
+    else {
+        $DesiredMode
+    }
+    if ([string]$current.Mode -ne $expectedCurrentMode -or
+        [string]$current.State -notin $allowedManagedStates -or
         [string]$OverrideState.State -ne $expectedOverride) {
         throw "Same-profile repair refused the current managed identity: $($current.Mode) / $($current.State) / override $($OverrideState.State)."
-    }
-
-    $record = Get-ManagedModeRecord
-    $original = Get-OriginalProfile
-    if ($null -eq $record -or $null -eq $original -or
-        [string]$record.FixVersion -ne $fixVersion -or
-        [string]$record.Mode -ne $DesiredMode -or
-        [string]$record.PanelKey -ne [string]$Panel.Definition.Key -or
-        [string]$original.PanelKey -ne [string]$Panel.Definition.Key -or
-        [string]$original.PhysicalEdidSha256 -ne [string]$Panel.Definition.PhysicalEdidSha256) {
-        throw 'Same-profile repair could not verify one current-version managed record and its exact original-profile backup.'
     }
     if ((Test-Path -LiteralPath $experimentalTrialStatePath -PathType Leaf) -or
         (Test-Path -LiteralPath $installedExperimentalTrialPath -PathType Leaf) -or
@@ -1417,6 +1662,22 @@ function Assert-StableSameModeRepairAllowed {
             -SupportedMaximumHz $targetMaximumHz -LegacyRecoveryMaximumHz $experimentalMaximumHz)) {
         throw "Same-profile repair found an incompatible monitor range: $($Snapshot.MonitorMinimumHz)-$($Snapshot.MonitorMaximumHz) Hz."
     }
+    $exactDriverProofRequired = (Test-IsExperimentalOverclockMode -Mode $DesiredMode) -or
+        $null -eq $recordIdentity
+    if ($exactDriverProofRequired -and
+        -not (Test-ManagedArcSyncSnapshot -Snapshot $Snapshot `
+            -PanelKey ([string]$Panel.Definition.Key) -Mode $DesiredMode `
+            -Policy $managedPolicy -ExpectedMinimumHz ([float]$expected.MinimumHz) `
+            -ExpectedMaximumHz ([float]$expected.MaximumHz))) {
+        throw 'Same-profile repair requires the exact requested Intel profile to still be active.'
+    }
+
+    if ($DesiredMode -ne 'OFFICIAL_48_120') {
+        [void](Get-CustomEdidRecordForSameProfileRepair -ManagedRecord $record `
+                -Panel $Panel -OverrideState $OverrideState -SourceVersion $recordVersion `
+                -DesiredMode $DesiredMode `
+                -ArcSyncPolicy $managedPolicy -BaselinePolicy $baselinePolicy)
+    }
 
     $lfcToolPath = Join-Path $PSScriptRoot 'MSI-Claw-Intel-LFC-Fix.ps1'
     if (-not (Test-Path -LiteralPath $lfcToolPath -PathType Leaf)) {
@@ -1424,13 +1685,35 @@ function Assert-StableSameModeRepairAllowed {
     }
     $lfcResults = @(& $lfcToolPath -Action Status)
     $lfc = if ($lfcResults.Count -gt 0) { $lfcResults[-1] } else { $null }
+    $matchingLfcBackup = $null -ne $lfc -and
+        [string]$lfc.ManagedVrrMode -eq $DesiredMode -and
+        [bool]$lfc.LfcTransition.BackupPresent -and
+        $null -ne $lfc.LfcBackupIdentity -and [bool]$lfc.LfcBackupIdentity.Accepted -and
+        -not [bool]$lfc.RestoreTombstonePresent -and -not [bool]$lfc.RestoreFinalizedPresent
+    $cleanLegacyLfcBaseline = $recordVersion -ne $fixVersion -and $null -ne $lfc -and
+        [string]$lfc.ManagedVrrMode -in @('', 'NONE', 'UNMANAGED') -and
+        [string]$lfc.ExpectedRange -eq 'UNMANAGED' -and
+        -not [bool]$lfc.LfcTransition.BackupPresent -and
+        [string]$lfc.StartupPersistence -eq 'NOT_INSTALLED' -and
+        -not [bool]$lfc.LfcFixActive -and
+        $null -ne $lfc.LfcBackupIdentity -and [bool]$lfc.LfcBackupIdentity.Accepted -and
+        [string]$lfc.LfcBackupIdentity.State -eq 'NO_BACKUP' -and
+        [string]$lfc.LfcTransition.State -eq 'INTEL_VRR_SOLUTIONS_NOT_PATCHED' -and
+        [bool]$lfc.CurrentState.LowFpsSolutionEnabled -and
+        [bool]$lfc.CurrentState.HighFpsSolutionEnabled -and
+        -not [bool]$lfc.RestoreTombstonePresent -and -not [bool]$lfc.RestoreFinalizedPresent
     if ($null -eq $lfc -or [string]$lfc.ToolVersion -ne '2.0.7' -or
-        [string]$lfc.ManagedVrrMode -ne $DesiredMode -or
-        -not [bool]$lfc.LfcTransition.BackupPresent -or
-        $null -eq $lfc.LfcBackupIdentity -or -not [bool]$lfc.LfcBackupIdentity.Accepted -or
-        [bool]$lfc.RestoreTombstonePresent -or [bool]$lfc.RestoreFinalizedPresent) {
+        (-not $matchingLfcBackup -and -not $cleanLegacyLfcBaseline)) {
         throw 'Same-profile repair could not verify the matching 2.0.7 LFC original-state backup identity.'
     }
+    $script:sameProfileUpgradeSourceVersion = if ($recordVersion -eq $fixVersion) {
+        $null
+    }
+    else {
+        $recordVersion
+    }
+    $script:sameProfileUpgradeManagedPolicy = $managedPolicy
+    $script:sameProfileUpgradeBaselinePolicy = $baselinePolicy
     return $current
 }
 
@@ -1464,6 +1747,188 @@ function Set-ManagedModeRecord {
     $verified = Get-ManagedModeRecord
     if ([string]$verified.Mode -ne $Mode) {
         throw 'The managed VRR mode record failed verification.'
+    }
+}
+
+function Complete-SameProfileUpgradeMetadata {
+    param(
+        [Parameter(Mandatory)][string]$DesiredMode,
+        [Parameter(Mandatory)][object]$Panel,
+        [Parameter(Mandatory)][object]$OverrideState
+    )
+
+    $sourceVersion = [string]$script:sameProfileUpgradeSourceVersion
+    if ([string]::IsNullOrWhiteSpace($sourceVersion)) {
+        return
+    }
+    if (-not (Test-SameProfileUpgradeVersionSupportsMode -Version $sourceVersion `
+            -Mode $DesiredMode)) {
+        throw "Unsupported same-profile upgrade source: $sourceVersion / $DesiredMode"
+    }
+
+    $managed = Get-ManagedModeRecord
+    if ($null -eq $managed) {
+        if ($sourceVersion -notin $preManagedRecordUpgradeVersions) {
+            throw 'The same-profile upgrade source record disappeared before its metadata commit.'
+        }
+    }
+    else {
+        if ([string]$managed.FixVersion -ne $sourceVersion) {
+            throw 'The same-profile upgrade source record changed before its metadata commit.'
+        }
+        [void](Assert-SameProfileRepairManagedRecordIdentity -Record $managed `
+                -DesiredMode $DesiredMode -Panel $Panel)
+    }
+
+    if ($DesiredMode -ne 'OFFICIAL_48_120') {
+        $customState = Get-CustomEdidRecordForSameProfileRepair -ManagedRecord $managed `
+            -Panel $Panel -OverrideState $OverrideState -SourceVersion $sourceVersion `
+            -DesiredMode $DesiredMode `
+            -ArcSyncPolicy ([string]$script:sameProfileUpgradeManagedPolicy) `
+            -BaselinePolicy ([string]$script:sameProfileUpgradeBaselinePolicy)
+        $expected = Get-ManagedModeExpectedRange -Mode $DesiredMode
+        $isOverclock = Test-IsExperimentalOverclockMode -Mode $DesiredMode
+        $currentPanelInstanceId = [string]$Panel.InstanceName -replace '_\d+$', ''
+        $currentRegistryPath = "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\$currentPanelInstanceId\Device Parameters\EDID_OVERRIDE"
+        $normalizedCustomState = [ordered]@{
+            SchemaVersion = 4
+            FixVersion = $fixVersion
+            InstalledAt = if ('InstalledAt' -in $customState.PSObject.Properties.Name) {
+                [string]$customState.InstalledAt
+            }
+            else { (Get-Date).ToString('o') }
+            Mode = $DesiredMode
+            PanelKey = [string]$Panel.Definition.Key
+            PanelInstanceId = $currentPanelInstanceId
+            RegistryPath = $currentRegistryPath
+            PhysicalEdidSha256 = [string]$Panel.Definition.PhysicalEdidSha256
+            ExperimentalEdidSha256 = [string]$OverrideState.Variant.Sha256
+            Block0Sha256 = [string]$OverrideState.Variant.Block0Sha256
+            Block1Sha256 = [string]$OverrideState.Variant.Block1Sha256
+            ExperimentalMinimumHz = [float]$expected.MinimumHz
+            MaximumHz = [float]$expected.MaximumHz
+            Classification = if ($isOverclock) {
+                [string](Get-ExperimentalOverclockMode -Mode $DesiredMode).Stability
+            }
+            else { 'STABLE' }
+            RequiresGuardedTrial = $isOverclock
+            ArcSyncPolicy = [string]$script:sameProfileUpgradeManagedPolicy
+            OriginalBaselinePolicy = [string]$script:sameProfileUpgradeBaselinePolicy
+            MigratedFromFixVersion = $sourceVersion
+            MigratedFromSchemaVersion = [int]$customState.SchemaVersion
+            MigratedAt = (Get-Date).ToString('o')
+        }
+        Write-ClawLabJsonAtomically -LiteralPath $experimentalStatePath -Value $normalizedCustomState
+    }
+
+    $backup = Get-OriginalProfile -AllowSameProfileUpgradeSource
+    if ([string]$backup.FixVersion -notin @($sourceVersion, $fixVersion)) {
+        throw 'The original-profile backup changed to an unsupported version during upgrade.'
+    }
+    $normalizedBackup = [ordered]@{
+        SchemaVersion = 2
+        FixVersion = $fixVersion
+        BaselinePolicy = [string]$backup.BaselinePolicy
+        SavedAt = [string]$backup.SavedAt
+        PanelKey = [string]$Panel.Definition.Key
+        PhysicalEdidSha256 = [string]$Panel.Definition.PhysicalEdidSha256
+        EdidOverrideStateAtSave = 'NONE'
+        PanelInstanceName = [string]$Panel.InstanceName
+        PanelName = [string]$backup.PanelName
+        IntelDriverVersion = [string]$backup.IntelDriverVersion
+        ProfileId = [int]$backup.ProfileId
+        ProfileName = [string]$backup.ProfileName
+        MinRefreshRateInHz = [float]$backup.MinRefreshRateInHz
+        MaxRefreshRateInHz = [float]$backup.MaxRefreshRateInHz
+        MaxFrameTimeIncreaseInUs = [uint32]$backup.MaxFrameTimeIncreaseInUs
+        MaxFrameTimeDecreaseInUs = [uint32]$backup.MaxFrameTimeDecreaseInUs
+        MigratedFromFixVersion = $sourceVersion
+        MigratedFromSchemaVersion = [int]$backup.SourceSchemaVersion
+        MigratedAt = (Get-Date).ToString('o')
+    }
+    Write-ClawLabJsonAtomically -LiteralPath $backupPath -Value $normalizedBackup
+    [void](Get-OriginalProfile)
+}
+
+function Get-SameProfileUpgradeStatusCandidate {
+    param(
+        [Parameter(Mandatory)][object]$Panel,
+        [Parameter(Mandatory)][object]$Snapshot,
+        [Parameter(Mandatory)][object]$OverrideState
+    )
+
+    try {
+        $original = Get-OriginalProfile -AllowSameProfileUpgradeSource
+        if ($null -eq $original) { return $null }
+        $record = Get-ManagedModeRecord
+        $recordIdentity = $null
+        $mode = $null
+        $sourceVersion = $null
+        if ($null -ne $record) {
+            $mode = [string]$record.Mode
+            if ($mode -notin $managedModeNames) { return $null }
+            $recordIdentity = Assert-SameProfileRepairManagedRecordIdentity -Record $record `
+                -DesiredMode $mode -Panel $Panel
+            $sourceVersion = [string]$recordIdentity.Version
+            if (-not (Test-SameProfileUpgradeVersionSupportsMode -Version $sourceVersion `
+                    -Mode $mode) -or
+                [string]$original.FixVersion -notin @($sourceVersion, $fixVersion)) {
+                return $null
+            }
+        }
+        else {
+            $sourceVersion = [string]$original.FixVersion
+            if ($sourceVersion -notin $preManagedRecordUpgradeVersions) { return $null }
+            $mode = if ([string]$OverrideState.State -eq 'CLAWLAB_30_120') {
+                'CLAWLAB_30_120'
+            }
+            elseif ([string]$OverrideState.State -eq 'NONE') {
+                'OFFICIAL_48_120'
+            }
+            else {
+                return $null
+            }
+        }
+        $policy = if ([string]$original.BaselinePolicy -eq 'TMA2027_VERIFIED_CUSTOM_30_120') {
+            'TMA2027_PRESERVE_EXACT_CUSTOM_30_120'
+        }
+        else {
+            'INTEL_EXCELLENT_REQUIRED'
+        }
+        if ($null -ne $recordIdentity -and
+            -not [string]::IsNullOrWhiteSpace([string]$recordIdentity.ArcSyncPolicy) -and
+            [string]$recordIdentity.ArcSyncPolicy -ne $policy) {
+            return $null
+        }
+        $expectedOverride = if ($mode -eq 'OFFICIAL_48_120') { 'NONE' } else { $mode }
+        if ([string]$OverrideState.State -ne $expectedOverride) { return $null }
+        if ($mode -ne 'OFFICIAL_48_120') {
+            [void](Get-CustomEdidRecordForSameProfileRepair -ManagedRecord $record `
+                    -Panel $Panel -OverrideState $OverrideState `
+                    -SourceVersion $sourceVersion -DesiredMode $mode -ArcSyncPolicy $policy `
+                    -BaselinePolicy ([string]$original.BaselinePolicy))
+        }
+        if ($null -eq $recordIdentity -or (Test-IsExperimentalOverclockMode -Mode $mode)) {
+            $expected = Get-ManagedModeExpectedRange -Mode $mode
+            if (-not (Test-ManagedArcSyncSnapshot -Snapshot $Snapshot `
+                    -PanelKey ([string]$Panel.Definition.Key) -Mode $mode `
+                    -Policy $policy -ExpectedMinimumHz ([float]$expected.MinimumHz) `
+                    -ExpectedMaximumHz ([float]$expected.MaximumHz))) {
+                return $null
+            }
+        }
+        return [pscustomobject]@{
+            State = 'VERIFIED_SAME_PROFILE_UPGRADE'
+            SourceVersion = $sourceVersion
+            SourceManagedSchema = if ($null -eq $recordIdentity) { 0 } else { [int]$recordIdentity.SchemaVersion }
+            SourceBackupSchema = [int]$original.SourceSchemaVersion
+            Mode = $mode
+            ArcSyncPolicy = $policy
+            BaselinePolicy = [string]$original.BaselinePolicy
+        }
+    }
+    catch {
+        return $null
     }
 }
 
@@ -1668,7 +2133,15 @@ function Get-CursorRefreshRuntimeState {
             if ($separator -le 0) { continue }
             $values[$line.Substring(0, $separator)] = $line.Substring($separator + 1)
         }
-        foreach ($required in @('SchemaVersion', 'FixVersion', 'Engine', 'ProcessId', 'SessionId')) {
+        foreach ($required in @(
+                'SchemaVersion', 'FixVersion', 'Engine', 'ProcessId', 'SessionId',
+                'StartupGate', 'WakeSources', 'DesktopActivityHooks',
+                'PresentationScope', 'IndependentFlipPolicy',
+                'ForegroundShellHold', 'SuppressedDesktopActivityEvents',
+                'ControllerHiddenPolicy', 'FrameCadence',
+                'FrameCadenceTargetHz', 'FrameCadenceTargetSource',
+                'FramePacerBackend', 'PresentSyncInterval'
+            )) {
             if (-not $values.Contains($required)) { return $null }
         }
         return [pscustomobject]$values
@@ -1726,7 +2199,14 @@ function Get-CursorRefreshHelperState {
             -Spec (Get-CursorRefreshHelperTaskSpec)
         if (-not $taskValidation.Valid) { return 'TASK_INVALID' }
         $record = [IO.File]::ReadAllText($cursorRefreshHelperStatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-        foreach ($property in @('SchemaVersion', 'FixVersion', 'FileName', 'FileSha256')) {
+        foreach ($property in @(
+                'SchemaVersion', 'FixVersion', 'FileName', 'FileSha256',
+                'Activation', 'Synchronization', 'StartupGate',
+                'StartupWarmup', 'WakeSources', 'ForegroundShellHold',
+                'ControllerHiddenPolicy', 'FrameCadence',
+                'FrameCadenceTarget', 'PresentationScope',
+                'IndependentFlipPolicy', 'IdleBehavior'
+            )) {
             if ($property -notin $record.PSObject.Properties.Name) {
                 return 'INVALID_STATE'
             }
@@ -1738,6 +2218,20 @@ function Get-CursorRefreshHelperState {
         if ([string]$record.FixVersion -ne $fixVersion) {
             return 'VERSION_MISMATCH'
         }
+        if ([string]$record.Activation -ne 'NATIVE_WIN32_DXGI_FLIP_MODEL_WITH_WPF_FAILSAFE' -or
+            [string]$record.Synchronization -ne 'NAMED_EVENT_RESYNC_WITHOUT_PROCESS_RESTART' -or
+            [string]$record.StartupGate -ne 'DWM_COMPOSITION_ONLY_MAX_1500_MS' -or
+            [string]$record.StartupWarmup -ne 'AUTONOMOUS_60_SECONDS' -or
+            [string]$record.WakeSources -ne 'VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD' -or
+            [string]$record.ForegroundShellHold -ne 'STEAM_CLIENT_ONLY' -or
+            [string]$record.ControllerHiddenPolicy -ne 'STEAM_HOLD_ONLY' -or
+            [string]$record.FrameCadence -ne 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM' -or
+            [string]$record.FrameCadenceTarget -ne 'MANAGED_PROFILE_EXPECTED_MAXIMUM' -or
+            [string]$record.PresentationScope -ne 'DWM_COMPOSED_DESKTOP_SURFACES' -or
+            [string]$record.IndependentFlipPolicy -ne 'APPLICATION_OWNED_NO_OVERRIDE' -or
+            [string]$record.IdleBehavior -ne 'KERNEL_EVENT_WAIT_NO_ACTIVE_PRESENTS_OR_TIMER_RESOLUTION') {
+            return 'INVALID_STATE'
+        }
         $actualHash = (Get-FileHash -LiteralPath $installedCursorRefreshHelperPath -Algorithm SHA256).Hash
         if ($actualHash -ne [string]$record.FileSha256) {
             return 'HASH_MISMATCH'
@@ -1748,18 +2242,47 @@ function Get-CursorRefreshHelperState {
                 return 'STARTING'
             }
             $runtime = Get-CursorRefreshRuntimeState
+            $managed = Get-ManagedModeRecord
+            $expectedCadenceHz = if ($null -ne $managed -and
+                [string]$managed.FixVersion -eq $fixVersion) {
+                [int][Math]::Round([double]$managed.ExpectedMaximumHz)
+            }
+            else { 0 }
             if ($null -eq $runtime -or
                 [int]$runtime.ProcessId -ne [int]$processes[0].Id -or
-                [string]$runtime.FixVersion -ne $fixVersion) {
+                [string]$runtime.FixVersion -ne $fixVersion -or
+                [int]$runtime.SchemaVersion -ne 5 -or
+                [string]$runtime.StartupGate -ne 'COMPOSITION_ONLY_MAX_1500_MS' -or
+                [string]$runtime.WakeSources -ne 'STARTUP_RESYNC_VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD' -or
+                [string]$runtime.DesktopActivityHooks -ne 'FOREGROUND_AND_FOCUS' -or
+                [string]$runtime.PresentationScope -ne 'DWM_COMPOSED_DESKTOP_SURFACES' -or
+                [string]$runtime.IndependentFlipPolicy -ne 'APPLICATION_OWNED_NO_OVERRIDE' -or
+                [string]$runtime.ForegroundShellHold -ne 'STEAM_CLIENT_ONLY' -or
+                [string]$runtime.ControllerHiddenPolicy -ne 'STEAM_HOLD_ONLY' -or
+                $expectedCadenceHz -lt 60 -or
+                [int]$runtime.FrameCadenceTargetHz -ne $expectedCadenceHz -or
+                [string]$runtime.FrameCadenceTargetSource -ne 'MANAGED_PROFILE_EXPECTED_MAXIMUM') {
                 return 'RUNNING_UNVERIFIED'
             }
-            if ([string]$runtime.Engine -eq 'NATIVE_WIN32_DXGI_FLIP_MODEL') {
+            if ([string]$runtime.Engine -in @(
+                    'NATIVE_WIN32_DXGI_FLIP_MODEL',
+                    'NATIVE_WIN32_DXGI_SEQUENTIAL_FALLBACK'
+                ) -and
+                [string]$runtime.FrameCadence -eq 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM' -and
+                [string]$runtime.PresentSyncInterval -eq '0' -and
+                [string]$runtime.FramePacerBackend -in @(
+                    'HIGH_RES_WAITABLE_TIMER', 'WAITABLE_TIMER',
+                    'HYBRID_SLEEP_SPIN'
+                )) {
+                if ([string]$runtime.Engine -eq 'NATIVE_WIN32_DXGI_SEQUENTIAL_FALLBACK') {
+                    return 'RUNNING_NATIVE_DXGI_COMPATIBILITY'
+                }
                 return 'RUNNING_NATIVE_DXGI'
             }
-            if ([string]$runtime.Engine -eq 'NATIVE_WIN32_DXGI_SEQUENTIAL_FALLBACK') {
-                return 'RUNNING_NATIVE_DXGI_COMPATIBILITY'
-            }
-            if ([string]$runtime.Engine -eq 'WPF_FALLBACK') {
+            if ([string]$runtime.Engine -eq 'WPF_FALLBACK' -and
+                [string]$runtime.FrameCadence -eq 'INDEPENDENT_WPF_DISPATCHER_PACED' -and
+                [string]$runtime.PresentSyncInterval -eq 'NOT_APPLICABLE_WPF' -and
+                [string]$runtime.FramePacerBackend -eq 'WPF_DISPATCHER_TIMER') {
                 return 'RUNNING_WPF_FALLBACK'
             }
             return 'RUNNING_UNVERIFIED'
@@ -1821,6 +2344,15 @@ function Install-CursorRefreshHelper {
         InstalledAt = (Get-Date).ToString('o')
         Activation = 'NATIVE_WIN32_DXGI_FLIP_MODEL_WITH_WPF_FAILSAFE'
         Synchronization = 'NAMED_EVENT_RESYNC_WITHOUT_PROCESS_RESTART'
+        StartupGate = 'DWM_COMPOSITION_ONLY_MAX_1500_MS'
+        StartupWarmup = 'AUTONOMOUS_60_SECONDS'
+        WakeSources = 'VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD'
+        ForegroundShellHold = 'STEAM_CLIENT_ONLY'
+        ControllerHiddenPolicy = 'STEAM_HOLD_ONLY'
+        FrameCadence = 'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM'
+        FrameCadenceTarget = 'MANAGED_PROFILE_EXPECTED_MAXIMUM'
+        PresentationScope = 'DWM_COMPOSED_DESKTOP_SURFACES'
+        IndependentFlipPolicy = 'APPLICATION_OWNED_NO_OVERRIDE'
         IdleBehavior = 'KERNEL_EVENT_WAIT_NO_ACTIVE_PRESENTS_OR_TIMER_RESOLUTION'
     }
     [IO.File]::WriteAllText(
@@ -1915,7 +2447,7 @@ function Update-CursorRefreshHelperOnly {
     }
     $managed = Get-ManagedModeRecord
     if ($null -eq $managed -or [string]$managed.FixVersion -ne $fixVersion) {
-        throw 'The cursor-only update requires a verified ClawLab 2.3.0 managed profile.'
+        throw 'The cursor-only update requires a verified ClawLab 3.0.0 managed profile.'
     }
     $expected = Get-ManagedModeExpectedRange -Mode ([string]$managed.Mode)
     if (-not (Test-ManagedArcSyncSnapshot -Snapshot $Snapshot `
@@ -3077,23 +3609,17 @@ function Get-TargetSnapshot {
 }
 
 function Get-OriginalProfile {
+    param([switch]$AllowSameProfileUpgradeSource)
+
     if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
         return $null
     }
     $backup = [IO.File]::ReadAllText($backupPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
     foreach ($property in @(
-        'SchemaVersion',
-        'FixVersion',
-        'BaselinePolicy',
-        'PanelKey',
-        'PhysicalEdidSha256',
-        'EdidOverrideStateAtSave',
-        'ProfileId',
-        'ProfileName',
-        'MinRefreshRateInHz',
-        'MaxRefreshRateInHz',
-        'MaxFrameTimeIncreaseInUs',
-        'MaxFrameTimeDecreaseInUs'
+        'SchemaVersion', 'FixVersion', 'SavedAt', 'PanelInstanceName',
+        'PanelName', 'IntelDriverVersion', 'ProfileId', 'ProfileName',
+        'MinRefreshRateInHz', 'MaxRefreshRateInHz',
+        'MaxFrameTimeIncreaseInUs', 'MaxFrameTimeDecreaseInUs'
     )) {
         if ($property -notin $backup.PSObject.Properties.Name) {
             throw "The saved original profile is invalid: missing $property. No display setting was changed."
@@ -3102,25 +3628,74 @@ function Get-OriginalProfile {
     if ([int]$backup.ProfileId -lt 1 -or [int]$backup.ProfileId -gt 7) {
         throw 'The saved original profile ID is invalid. No display setting was changed.'
     }
-    if ([string]$backup.FixVersion -ne $fixVersion -or [int]$backup.SchemaVersion -ne 2) {
-        throw 'The saved original profile belongs to another ClawLab release. Use that release to restore it before installing 2.3.0.'
+    $acceptedVersions = @($fixVersion)
+    if ($AllowSameProfileUpgradeSource) {
+        $acceptedVersions += @($sameProfileUpgradeSourceVersions)
     }
-    if ($null -eq $script:activePanelDefinition -or
-        [string]$backup.PanelKey -ne [string]$script:activePanelDefinition.Key -or
-        [string]$backup.PhysicalEdidSha256 -ne [string]$script:activePanelDefinition.PhysicalEdidSha256) {
-        throw 'The saved original profile does not match the validated physical panel. No display setting was changed.'
+    $backupVersion = [string]$backup.FixVersion
+    $backupSchema = [int]$backup.SchemaVersion
+    if ($backupVersion -notin $acceptedVersions -or $backupSchema -notin @(1, 2)) {
+        throw 'The saved original profile belongs to another ClawLab release. Use that release to restore it before installing 3.0.0.'
     }
-    if ([string]$backup.EdidOverrideStateAtSave -ne 'NONE') {
-        throw 'The saved original profile was not captured from the physical EDID state. No display setting was changed.'
+    if ($backupSchema -eq 1 -and (-not $AllowSameProfileUpgradeSource -or
+            $backupVersion -notin $sameProfileUpgradeSourceVersions)) {
+        throw 'The legacy original-profile schema is accepted only inside a verified same-profile upgrade.'
     }
-    if ([string]$backup.BaselinePolicy -eq 'INTEL_STANDARD_BASELINE') {
+    if ($null -eq $script:activePanelDefinition) {
+        throw 'The saved original profile cannot be verified without one validated active panel.'
+    }
+    if ($backupSchema -eq 2) {
+        foreach ($property in @('BaselinePolicy', 'PanelKey', 'PhysicalEdidSha256', 'EdidOverrideStateAtSave')) {
+            if ($property -notin $backup.PSObject.Properties.Name) {
+                throw "The schema-2 original profile is invalid: missing $property."
+            }
+        }
+        if ([string]$backup.PanelKey -ne [string]$script:activePanelDefinition.Key -or
+            [string]$backup.PhysicalEdidSha256 -ne [string]$script:activePanelDefinition.PhysicalEdidSha256) {
+            throw 'The saved original profile does not match the validated physical panel. No display setting was changed.'
+        }
+        if ([string]$backup.EdidOverrideStateAtSave -ne 'NONE') {
+            throw 'The saved original profile was not captured from the physical EDID state. No display setting was changed.'
+        }
+        $baselinePolicy = [string]$backup.BaselinePolicy
+    }
+    else {
+        # Releases 1.0.0 through 2.2.1 predate the cryptographic panel fields.
+        # Their backup is accepted only while the currently read physical EDID
+        # is already an exact catalog match and the historical panel name also
+        # matches that same catalog entry. The migration never trusts an EDID
+        # override to establish this identity.
+        if (-not ([string]$backup.PanelName).Equals(
+                [string]$script:activePanelDefinition.Name,
+                [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The legacy original-profile backup names another panel. No display setting was changed.'
+        }
+        $expectedPanelInstancePrefix = "DISPLAY\$($script:activePanelDefinition.Manufacturer)$($script:activePanelDefinition.ProductCode)\"
+        if (-not ([string]$backup.PanelInstanceName).StartsWith(
+                $expectedPanelInstancePrefix,
+                [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The legacy original-profile backup identifies another display family. No display setting was changed.'
+        }
+        $baselinePolicy = if ([int]$backup.ProfileId -eq $profileCustom -and
+            [string]$script:activePanelDefinition.Key -eq 'CLAW_A1M_CLAW_7_AI_PLUS' -and
+            (Test-ClawLabFrequencyEqual -Left ([float]$backup.MinRefreshRateInHz) -Right 30.0) -and
+            (Test-ClawLabFrequencyEqual -Left ([float]$backup.MaxRefreshRateInHz) -Right 120.0) -and
+            [uint32]$backup.MaxFrameTimeIncreaseInUs -eq 8333 -and
+            [uint32]$backup.MaxFrameTimeDecreaseInUs -eq 8333) {
+            'TMA2027_VERIFIED_CUSTOM_30_120'
+        }
+        else {
+            'INTEL_STANDARD_BASELINE'
+        }
+    }
+    if ($baselinePolicy -eq 'INTEL_STANDARD_BASELINE') {
         if ([int]$backup.ProfileId -notin @(1, 2)) {
             throw 'The saved Intel standard baseline contains a non-standard profile ID.'
         }
     }
-    elseif ([string]$backup.BaselinePolicy -eq 'TMA2027_VERIFIED_CUSTOM_30_120') {
+    elseif ($baselinePolicy -eq 'TMA2027_VERIFIED_CUSTOM_30_120') {
         if (-not (Test-ClawLabKnownTma2027Custom30Profile `
-                -PanelKey ([string]$backup.PanelKey) `
+                -PanelKey ([string]$script:activePanelDefinition.Key) `
                 -TelemetryState 'INTEL_CONTROL_LIB_HALF_PHYSICAL_FLOOR' `
                 -ProfileId ([int]$backup.ProfileId) `
                 -MinimumHz ([float]$backup.MinRefreshRateInHz) `
@@ -3131,9 +3706,27 @@ function Get-OriginalProfile {
         }
     }
     else {
-        throw "Unknown saved original baseline policy: $($backup.BaselinePolicy)"
+        throw "Unknown saved original baseline policy: $baselinePolicy"
     }
-    return $backup
+    return [pscustomobject][ordered]@{
+        SchemaVersion = 2
+        SourceSchemaVersion = $backupSchema
+        FixVersion = $backupVersion
+        BaselinePolicy = $baselinePolicy
+        SavedAt = [string]$backup.SavedAt
+        PanelKey = [string]$script:activePanelDefinition.Key
+        PhysicalEdidSha256 = [string]$script:activePanelDefinition.PhysicalEdidSha256
+        EdidOverrideStateAtSave = 'NONE'
+        PanelInstanceName = [string]$script:activePanel.InstanceName
+        PanelName = [string]$backup.PanelName
+        IntelDriverVersion = [string]$backup.IntelDriverVersion
+        ProfileId = [int]$backup.ProfileId
+        ProfileName = [string]$backup.ProfileName
+        MinRefreshRateInHz = [float]$backup.MinRefreshRateInHz
+        MaxRefreshRateInHz = [float]$backup.MaxRefreshRateInHz
+        MaxFrameTimeIncreaseInUs = [uint32]$backup.MaxFrameTimeIncreaseInUs
+        MaxFrameTimeDecreaseInUs = [uint32]$backup.MaxFrameTimeDecreaseInUs
+    }
 }
 
 function Save-OriginalProfile {
@@ -3142,11 +3735,12 @@ function Save-OriginalProfile {
         [Parameter(Mandatory)][object]$Panel,
         [Parameter(Mandatory)][object]$Gpu,
         [ValidateSet('INTEL_STANDARD_BASELINE', 'TMA2027_VERIFIED_CUSTOM_30_120')]
-        [string]$BaselinePolicy = 'INTEL_STANDARD_BASELINE'
+        [string]$BaselinePolicy = 'INTEL_STANDARD_BASELINE',
+        [switch]$AllowSameProfileUpgradeSource
     )
 
     if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
-        [void](Get-OriginalProfile)
+        [void](Get-OriginalProfile -AllowSameProfileUpgradeSource:$AllowSameProfileUpgradeSource)
         return
     }
 
@@ -3531,13 +4125,25 @@ function Resolve-FirstInstallProfileBaseline {
 
     if ($decision -eq 'MANAGED_REPAIR') {
         $managed = Get-ManagedModeRecord
-        if ($null -eq $managed -or [string]$managed.Mode -ne $DesiredMode) {
+        $preManagedUpgrade = $null -eq $managed -and
+            [string]$script:sameProfileUpgradeSourceVersion -in
+                $preManagedRecordUpgradeVersions
+        if ((-not $preManagedUpgrade) -and
+            ($null -eq $managed -or [string]$managed.Mode -ne $DesiredMode)) {
             throw 'The managed repair has no matching current-version policy record.'
         }
         return [pscustomobject]@{
             Snapshot = $Snapshot
-            BaselinePolicy = [string](Get-OriginalProfile).BaselinePolicy
-            ManagedArcSyncPolicy = [string]$managed.ArcSyncPolicy
+            BaselinePolicy = [string](Get-OriginalProfile `
+                    -AllowSameProfileUpgradeSource:(-not [string]::IsNullOrWhiteSpace(
+                        [string]$script:sameProfileUpgradeSourceVersion))).BaselinePolicy
+            ManagedArcSyncPolicy = if (-not [string]::IsNullOrWhiteSpace(
+                    [string]$script:sameProfileUpgradeManagedPolicy)) {
+                [string]$script:sameProfileUpgradeManagedPolicy
+            }
+            else {
+                [string]$managed.ArcSyncPolicy
+            }
             Decision = $decision
         }
     }
@@ -3562,7 +4168,7 @@ function Resolve-FirstInstallProfileBaseline {
         }
     }
     if ($decision -eq 'REFUSE_TMA2027_CUSTOM_FOR_MODE') {
-        throw 'This exact TMA2027 driver preserves CUSTOM 30-120 and rejects Intel EXCELLENT. Version 2.3.0 can safely preserve it only for the stable 30-120 profile; 48-120 and display overclocks remain blocked on this driver state. No setting was changed.'
+        throw 'This exact TMA2027 driver preserves CUSTOM 30-120 and rejects Intel EXCELLENT. Version 3.0.0 can safely preserve it only for the stable 30-120 profile; 48-120 and display overclocks remain blocked on this driver state. No setting was changed.'
     }
     if ($decision -eq 'REFUSE_UNSAFE_TMA2027_CUSTOM') {
         throw "The A1M/Claw 7 AI+ exposes an unknown CUSTOM profile ($($Snapshot.ActiveMinimumHz)-$($Snapshot.ActiveMaximumHz) Hz, timings $($Snapshot.ActiveMaxIncreaseUs)/$($Snapshot.ActiveMaxDecreaseUs) us). It was not adopted or modified."
@@ -4018,7 +4624,7 @@ function Install-CustomEdidMode {
         [Parameter(Mandatory)][object]$OverrideState,
         [Parameter(Mandatory)][object]$Before,
         [Parameter(Mandatory)][string]$DesiredState,
-        [switch]$StableSameModeRepair
+        [switch]$SameModeRepair
     )
 
     if ($DesiredState -ne 'CLAWLAB_30_120' -and -not (Test-IsExperimentalOverclockMode -Mode $DesiredState)) {
@@ -4031,8 +4637,8 @@ function Install-CustomEdidMode {
     }
     $variant = $desired[0]
     $isOverclock = Test-IsExperimentalOverclockMode -Mode $DesiredState
-    $transition = if ($StableSameModeRepair) {
-        Assert-StableSameModeRepairAllowed -OverrideState $OverrideState `
+    $transition = if ($SameModeRepair) {
+        Assert-SameModeRepairAllowed -OverrideState $OverrideState `
             -DesiredMode $DesiredState -Panel $Panel -Snapshot $Before
     }
     else {
@@ -4066,7 +4672,10 @@ function Install-CustomEdidMode {
         }
     }
     Save-OriginalProfile -Snapshot $Before -Panel $Panel -Gpu $Gpu `
-        -BaselinePolicy ([string]$baselinePlan.BaselinePolicy)
+        -BaselinePolicy ([string]$baselinePlan.BaselinePolicy) `
+        -AllowSameProfileUpgradeSource:($SameModeRepair -and
+            -not [string]::IsNullOrWhiteSpace(
+                [string]$script:sameProfileUpgradeSourceVersion))
 
     if ($OverrideState.State -eq 'NONE') {
         if ($arcSyncPolicy -eq 'TMA2027_PRESERVE_EXACT_CUSTOM_30_120') {
@@ -4111,6 +4720,9 @@ function Install-CustomEdidMode {
             $writtenState = Get-EdidOverrideState -RegistryContext $RegistryContext -ExperimentalEdids $ExperimentalEdids
             if ($writtenState.State -ne $DesiredState) {
                 throw 'The custom EDID registry write did not verify.'
+            }
+            if (-not $isOverclock) {
+                [void](Set-Safe120DisplayMode)
             }
             Set-ManagedModeRecord -Mode $DesiredState -ArcSyncPolicy $arcSyncPolicy `
                 -PanelKey ([string]$Panel.Definition.Key)
@@ -4216,7 +4828,7 @@ function Install-CustomEdidMode {
         throw 'The matching EDID override exists without its ClawLab state file. It was not adopted or modified.'
     }
 
-    if ($isOverclock) {
+    if ($isOverclock -and -not $SameModeRepair) {
         Write-Host 'The experimental overclock EDID is present. Complete or recover the mandatory guarded trial.' -ForegroundColor Yellow
         $status = Get-StatusObject -Panel $Panel -Gpu $Gpu -Snapshot $Before -OverrideState $OverrideState
         $status.RestartRequired = $true
@@ -4234,7 +4846,17 @@ function Install-CustomEdidMode {
             -PanelKey ([string]$Panel.Definition.Key) -Mode $DesiredState -Policy $arcSyncPolicy `
             -ExpectedMinimumHz ([float]$variant.MinimumHz) -ExpectedMaximumHz ([float]$variant.MaximumHz) `
             -AllowExcellentWrite
+        if ($isOverclock) {
+            [void](Set-VerifiedDisplayRefresh -RefreshHz ([int]$variant.MaximumHz))
+        }
+        else {
+            [void](Set-Safe120DisplayMode)
+        }
         Install-StartupReapply
+        if ($SameModeRepair) {
+            Complete-SameProfileUpgradeMetadata -DesiredMode $DesiredState `
+                -Panel $Panel -OverrideState $OverrideState
+        }
         Set-ManagedModeRecord -Mode $DesiredState -ArcSyncPolicy $arcSyncPolicy `
             -PanelKey ([string]$Panel.Definition.Key)
         $modeLabel = if ($DesiredState -eq 'CLAWLAB_30_120') { 'ClawLab default' } else { 'Experimental' }
@@ -4243,7 +4865,17 @@ function Install-CustomEdidMode {
         return $status
     }
 
+    if ($isOverclock) {
+        [void](Set-VerifiedDisplayRefresh -RefreshHz ([int]$variant.MaximumHz))
+    }
+    else {
+        [void](Set-Safe120DisplayMode)
+    }
     Install-StartupReapply
+    if ($SameModeRepair) {
+        Complete-SameProfileUpgradeMetadata -DesiredMode $DesiredState `
+            -Panel $Panel -OverrideState $OverrideState
+    }
     Set-ManagedModeRecord -Mode $DesiredState -ArcSyncPolicy $arcSyncPolicy `
         -PanelKey ([string]$Panel.Definition.Key)
     Write-Host 'The custom EDID override is present but has not been loaded by Windows yet.' -ForegroundColor Yellow
@@ -4262,8 +4894,16 @@ function Get-StatusObject {
     )
 
     $managedRecord = Get-ManagedModeRecord
-    $currentArcSyncPolicy = if ($null -ne $managedRecord -and [string]$managedRecord.FixVersion -eq $fixVersion) {
+    $managedRecordVersion = if ($null -eq $managedRecord) { 'NONE' } else { [string]$managedRecord.FixVersion }
+    $knownManagedRecordVersion = $managedRecordVersion -in (@($fixVersion) + @($sameProfileUpgradeSourceVersions))
+    $sameProfileUpgradeCandidate = Get-SameProfileUpgradeStatusCandidate -Panel $Panel `
+        -Snapshot $Snapshot -OverrideState $OverrideState
+    $currentArcSyncPolicy = if ($null -ne $managedRecord -and $knownManagedRecordVersion -and
+        'ArcSyncPolicy' -in $managedRecord.PSObject.Properties.Name) {
         [string]$managedRecord.ArcSyncPolicy
+    }
+    elseif ($null -ne $sameProfileUpgradeCandidate) {
+        [string]$sameProfileUpgradeCandidate.ArcSyncPolicy
     }
     else {
         'INTEL_EXCELLENT_REQUIRED'
@@ -4311,10 +4951,19 @@ function Get-StatusObject {
 
     $telemetryExpectedMinimumHz = -1.0
     $telemetryExpectedMaximumHz = -1.0
-    if ($null -ne $managedRecord -and
-        [string]$managedRecord.FixVersion -eq $fixVersion -and
+    $telemetryManagedMode = if ($null -ne $sameProfileUpgradeCandidate) {
+        [string]$sameProfileUpgradeCandidate.Mode
+    }
+    elseif ($null -ne $managedRecord -and $knownManagedRecordVersion -and
+        'PanelKey' -in $managedRecord.PSObject.Properties.Name -and
         [string]$managedRecord.PanelKey -eq [string]$Panel.Definition.Key) {
-        $telemetryExpectedRange = Get-ManagedModeExpectedRange -Mode ([string]$managedRecord.Mode)
+        [string]$managedRecord.Mode
+    }
+    else {
+        $null
+    }
+    if (-not [string]::IsNullOrWhiteSpace($telemetryManagedMode)) {
+        $telemetryExpectedRange = Get-ManagedModeExpectedRange -Mode $telemetryManagedMode
         $telemetryExpectedMinimumHz = [float]$telemetryExpectedRange.MinimumHz
         $telemetryExpectedMaximumHz = [float]$telemetryExpectedRange.MaximumHz
     }
@@ -4327,6 +4976,18 @@ function Get-StatusObject {
         -PhysicalMinimumHz $targetMinimumHz -CustomMinimumHz $experimentalMinimumHz `
         -SupportedMaximumHz $targetMaximumHz -LegacyRecoveryMaximumHz $experimentalMaximumHz
 
+    $activeEdidSha256 = if ('ReportedEdidSha256' -in $Panel.PSObject.Properties.Name -and
+        [string]$Panel.ReportedEdidSha256 -match '^[A-Fa-f0-9]{64}$') {
+        [string]$Panel.ReportedEdidSha256
+    }
+    else {
+        # Public actions attach the independent registry EDID read immediately
+        # after Get-PanelRegistryContext. Keep Status readable for older test or
+        # library panel objects, but never infer a loaded custom EDID from the
+        # desired override record.
+        'UNKNOWN'
+    }
+
     [pscustomobject]@{
         FixVersion = $fixVersion
         State = $state
@@ -4336,8 +4997,12 @@ function Get-StatusObject {
         IntelDriver = [string]$Gpu.DriverVersion
         MonitorSupportedRange = '{0:0.#}-{1:0.#} Hz' -f $Snapshot.MonitorMinimumHz, $Snapshot.MonitorMaximumHz
         PhysicalPanelRange = '{0:0.#}-{1:0.#} Hz' -f $targetMinimumHz, $targetMaximumHz
+        ActiveEdidSha256 = $activeEdidSha256
         ArcSyncMonitorTelemetry = $monitorTelemetryState
-        ArcSyncPolicy = if ($null -eq $managedRecord) { 'UNMANAGED' } else { $currentArcSyncPolicy }
+        ArcSyncPolicy = if ($null -eq $managedRecord -and $null -eq $sameProfileUpgradeCandidate) {
+            'UNMANAGED'
+        }
+        else { $currentArcSyncPolicy }
         ArcSyncVerification = if ($officialRangeActive -or $experimentalRangeActive) {
             if ($currentArcSyncPolicy -eq 'TMA2027_PRESERVE_EXACT_CUSTOM_30_120') { 'TMA2027_CUSTOM_EXACT' } else { 'EXCELLENT_EXACT' }
         }
@@ -4348,6 +5013,19 @@ function Get-StatusObject {
         DriverProfileMaxDecreaseUs = [uint32]$Snapshot.ActiveMaxDecreaseUs
         WindowsDisplayMode = '{0}x{1} @ {2} Hz' -f $displayMode.Width, $displayMode.Height, $displayMode.RefreshHz
         ManagedMode = $managedMode.Mode
+        ManagedRecordVersion = $managedRecordVersion
+        SameProfileUpgradeIdentity = if ($null -eq $sameProfileUpgradeCandidate) {
+            'NONE'
+        }
+        else { [string]$sameProfileUpgradeCandidate.State }
+        SameProfileUpgradeSourceVersion = if ($null -eq $sameProfileUpgradeCandidate) {
+            'NONE'
+        }
+        else { [string]$sameProfileUpgradeCandidate.SourceVersion }
+        SameProfileUpgradeModeCandidate = if ($null -eq $sameProfileUpgradeCandidate) {
+            'NONE'
+        }
+        else { [string]$sameProfileUpgradeCandidate.Mode }
         ProfileSwitchGuard = $managedMode.State
         OriginalProfileSaved = Test-Path -LiteralPath $backupPath -PathType Leaf
         BackupPath = $backupPath
@@ -4457,10 +5135,18 @@ try {
         [void](Invoke-CursorRefreshHelperStartupBestEffort -Operation Start)
     }
     $registryContext = Get-PanelRegistryContext -Panel $panel
+    # Get-ValidatedPanel identifies the monitor. Get-PanelRegistryContext then
+    # performs the independent canonical registry EDID read used by status and
+    # same-profile repair proof. Bind that exact readback before any action can
+    # construct its status object.
+    Add-Member -InputObject $panel -NotePropertyName ReportedEdidSha256 `
+        -NotePropertyValue ([string]$registryContext.ReportedEdidSha256) -Force
     if ($Action -in @(
             'Install48', 'Install30', 'Repair48', 'Repair30',
             'Install48_144', 'Install48_165', 'Install48_180', 'Install48_192',
             'Install30_144', 'Install30_165', 'Install30_180', 'Install30_192',
+            'Repair48_144', 'Repair48_165', 'Repair48_180', 'Repair48_192',
+            'Repair30_144', 'Repair30_165', 'Repair30_180', 'Repair30_192',
             'ApplyExperimentalTrial', 'VerifyExperimentalTrial', 'ConfirmExperimentalTrial', 'ApplyStartup'
         )) {
         Assert-NoThirdPartyEdidOverrideValues -RegistryContext $registryContext
@@ -4667,12 +5353,10 @@ try {
                 throw "Startup reapply found an unexpected monitor range: $($before.MonitorMinimumHz)-$($before.MonitorMaximumHz) Hz."
             }
 
-            $displayMode = if (Test-IsExperimentalOverclockMode -Mode ([string]$managedMode.Mode)) {
-                Set-VerifiedDisplayRefresh -RefreshHz ([int]$expectedMaximumHz)
-            }
-            else {
-                $null
-            }
+            # Every managed profile owns its maximum Windows refresh selection.
+            # This prevents a driver/update race from leaving a 120 Hz panel at
+            # its 30/48 Hz VRR floor after sign-in.
+            $displayMode = Set-VerifiedDisplayRefresh -RefreshHz ([int]$expectedMaximumHz)
 
             # The refresh transition and Intel Graphics Software startup can
             # transiently restore RECOMMENDED. Start the UI first, then apply
@@ -4714,7 +5398,7 @@ try {
 
         { $_ -in @('Install48', 'Repair48') } {
             $transition = if ($Action -eq 'Repair48') {
-                Assert-StableSameModeRepairAllowed -OverrideState $overrideState `
+                Assert-SameModeRepairAllowed -OverrideState $overrideState `
                     -DesiredMode 'OFFICIAL_48_120' -Panel $panel -Snapshot $before
             }
             else {
@@ -4742,12 +5426,20 @@ try {
 
             Confirm-AdministratorOrRelaunch
             Save-OriginalProfile -Snapshot $before -Panel $panel -Gpu $gpu `
-                -BaselinePolicy ([string]$baselinePlan.BaselinePolicy)
+                -BaselinePolicy ([string]$baselinePlan.BaselinePolicy) `
+                -AllowSameProfileUpgradeSource:($Action -eq 'Repair48' -and
+                    -not [string]::IsNullOrWhiteSpace(
+                        [string]$script:sameProfileUpgradeSourceVersion))
             if (Test-ManagedArcSyncSnapshot -Snapshot $before `
                     -PanelKey ([string]$panel.Definition.Key) -Mode 'OFFICIAL_48_120' `
                     -Policy ([string]$baselinePlan.ManagedArcSyncPolicy) `
                     -ExpectedMinimumHz 48 -ExpectedMaximumHz 120) {
+                [void](Set-Safe120DisplayMode)
                 Install-StartupReapply
+                if ($Action -eq 'Repair48') {
+                    Complete-SameProfileUpgradeMetadata -DesiredMode 'OFFICIAL_48_120' `
+                        -Panel $panel -OverrideState $overrideState
+                }
                 Set-ManagedModeRecord -Mode 'OFFICIAL_48_120' `
                     -ArcSyncPolicy ([string]$baselinePlan.ManagedArcSyncPolicy) `
                     -PanelKey ([string]$panel.Definition.Key)
@@ -4772,7 +5464,12 @@ try {
                 throw
             }
 
+            [void](Set-Safe120DisplayMode)
             Install-StartupReapply
+            if ($Action -eq 'Repair48') {
+                Complete-SameProfileUpgradeMetadata -DesiredMode 'OFFICIAL_48_120' `
+                    -Panel $panel -OverrideState $overrideState
+            }
             Set-ManagedModeRecord -Mode 'OFFICIAL_48_120' `
                 -ArcSyncPolicy ([string]$baselinePlan.ManagedArcSyncPolicy) `
                 -PanelKey ([string]$panel.Definition.Key)
@@ -4784,55 +5481,55 @@ try {
         { $_ -in @('Install30', 'Repair30') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_30_120' -StableSameModeRepair:($Action -eq 'Repair30')
+                -DesiredState 'CLAWLAB_30_120' -SameModeRepair:($Action -eq 'Repair30')
         }
 
-        'Install48_144' {
+        { $_ -in @('Install48_144', 'Repair48_144') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_48_144'
+                -DesiredState 'CLAWLAB_48_144' -SameModeRepair:($Action -eq 'Repair48_144')
         }
 
-        'Install48_165' {
+        { $_ -in @('Install48_165', 'Repair48_165') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_48_165'
+                -DesiredState 'CLAWLAB_48_165' -SameModeRepair:($Action -eq 'Repair48_165')
         }
 
-        'Install48_180' {
+        { $_ -in @('Install48_180', 'Repair48_180') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_48_180'
+                -DesiredState 'CLAWLAB_48_180' -SameModeRepair:($Action -eq 'Repair48_180')
         }
 
-        'Install48_192' {
+        { $_ -in @('Install48_192', 'Repair48_192') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_48_192'
+                -DesiredState 'CLAWLAB_48_192' -SameModeRepair:($Action -eq 'Repair48_192')
         }
 
-        'Install30_144' {
+        { $_ -in @('Install30_144', 'Repair30_144') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_30_144'
+                -DesiredState 'CLAWLAB_30_144' -SameModeRepair:($Action -eq 'Repair30_144')
         }
 
-        'Install30_165' {
+        { $_ -in @('Install30_165', 'Repair30_165') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_30_165'
+                -DesiredState 'CLAWLAB_30_165' -SameModeRepair:($Action -eq 'Repair30_165')
         }
 
-        'Install30_180' {
+        { $_ -in @('Install30_180', 'Repair30_180') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_30_180'
+                -DesiredState 'CLAWLAB_30_180' -SameModeRepair:($Action -eq 'Repair30_180')
         }
 
-        'Install30_192' {
+        { $_ -in @('Install30_192', 'Repair30_192') } {
             Install-CustomEdidMode -Panel $panel -Gpu $gpu -RegistryContext $registryContext `
                 -ExperimentalEdids $experimentalEdids -OverrideState $overrideState -Before $before `
-                -DesiredState 'CLAWLAB_30_192'
+                -DesiredState 'CLAWLAB_30_192' -SameModeRepair:($Action -eq 'Repair30_192')
         }
 
         'RecoverOrphanedDefaultState' {

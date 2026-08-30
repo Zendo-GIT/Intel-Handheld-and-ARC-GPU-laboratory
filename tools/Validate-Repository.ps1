@@ -17,6 +17,8 @@ $requiredFiles = @(
     'README.md',
     'LICENSE',
     'SECURITY.md',
+    'tools\Build-All-Releases.ps1',
+    '.github\ISSUE_TEMPLATE\clawlab_support_diagnostic.yml',
     'docs\ANTI_CHEAT_POLICY.md',
     'games\jurassic-world-evolution-3\JWE3-IntelArc-WaterFix.ps1',
     'games\kena-bridge-of-spirits\mod\Kena-WindowsNoEditor_IntelArcWaterFlashFix_P.pak',
@@ -39,8 +41,13 @@ $requiredFiles = @(
     'utilities\msi-claw-8-intel-vrr-range-fix\Scheduled-Task-Persistence.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-Localization.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-VRR-Transaction.ps1',
+    'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-Privacy.ps1',
+    'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-System-Diagnostics.ps1',
+    'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-Support-Policy.ps1',
+    'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-Support-Diagnostic.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\locales\messages.json',
     'utilities\msi-claw-8-intel-vrr-range-fix\SELECT_LANGUAGE.bat',
+    'utilities\msi-claw-8-intel-vrr-range-fix\RUN_FULL_SUPPORT_DIAGNOSTIC.bat',
     'utilities\msi-claw-8-intel-vrr-range-fix\UPDATE_CURSOR_REFRESH_ENGINE.bat',
     'utilities\msi-claw-8-intel-vrr-range-fix\Lfc-Backup-Identity.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\Intel-VRR-LFC-Driver-Interface.ps1',
@@ -64,6 +71,7 @@ $requiredFiles = @(
     'utilities\msi-claw-8-intel-vrr-range-fix\tools\Test-Normalization-Compensation.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\tools\Test-Lfc-Factory-Defaults-Recovery.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\tools\Test-Stable-Same-Profile-Repair.ps1',
+    'utilities\msi-claw-8-intel-vrr-range-fix\tools\Test-ClawLab-Support-Diagnostic.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\tests\Test-ClawLab-Localization.ps1',
     'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-VRR-Startup.vbs',
     'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-LFC-Startup.vbs',
@@ -78,6 +86,10 @@ $requiredFiles = @(
     'utilities\msi-claw-8-intel-vrr-range-fix\RESTORE_ORIGINAL_VRR.bat',
     'utilities\msi-claw-8-intel-vrr-range-fix\RESTORE_INTEL_LFC_DEFAULTS.bat',
     'utilities\msi-claw-8-intel-vrr-range-fix\docs\RELEASE_NOTES_2.3.0.md',
+    'utilities\msi-claw-8-intel-vrr-range-fix\docs\RELEASE_NOTES_3.0.0.md',
+    'utilities\msi-claw-8-intel-vrr-range-fix\docs\SUPPORT_POLICY.md',
+    'utilities\msi-claw-8-intel-vrr-range-fix\docs\PRIVACY.md',
+    'utilities\msi-claw-8-intel-vrr-range-fix\docs\FULL_DIAGNOSTIC.md',
     'utilities\msi-claw-8-intel-vrr-range-fix\docs\A1M_EDID_REFERENCE.md',
     'utilities\msi-claw-8-intel-vrr-range-fix\EXPERIMENTAL\INSTALL_STABLE_EXPERIMENTAL_48_144_VRR.bat',
     'utilities\msi-claw-8-intel-vrr-range-fix\EXPERIMENTAL\INSTALL_UNSTABLE_EXPERIMENTAL_48_165_VRR.bat',
@@ -138,6 +150,18 @@ foreach ($file in $powerShellFiles) {
     )
     if ($parseErrors.Count -gt 0) {
         throw "PowerShell parse failure in $($file.FullName):`n$($parseErrors | Out-String)"
+    }
+}
+
+$buildAllScript = Get-Content -LiteralPath (
+    Join-Path $repositoryRoot 'tools\Build-All-Releases.ps1') -Raw
+foreach ($marker in @(
+        'Install-PinnedRoslyn.ps1',
+        'Deterministic = $true',
+        '-RequireDeterministicBuild'
+    )) {
+    if ($buildAllScript -notmatch [regex]::Escape($marker)) {
+        throw "The aggregate release builder does not enforce deterministic VRR compilation: $marker"
     }
 }
 
@@ -210,7 +234,7 @@ foreach ($relativePath in $retiredVrrPublicFiles) {
     }
 }
 $requiredVrrValues = @(
-    "`$fixVersion = '2.3.0'",
+    "`$fixVersion = '3.0.0'",
     'E49BC570225510B7C889ED292570F1345CAA07F5840DB57EA6998A403DB5CEF0',
     '14CDDC390CF69367C4B6821A46728518200446A33F708A1A87CA673B68B66918',
     '597D5A95C28171B7B9DF111C1BB12830532F63831EA38111E02D618850E76698',
@@ -369,7 +393,8 @@ foreach ($vrrTest in @(
         'tools\Test-Startup-Orchestration.ps1',
         'tools\Test-Normalization-Compensation.ps1',
         'tools\Test-Lfc-Factory-Defaults-Recovery.ps1',
-        'tools\Test-Stable-Same-Profile-Repair.ps1'
+        'tools\Test-Stable-Same-Profile-Repair.ps1',
+        'tools\Test-ClawLab-Support-Diagnostic.ps1'
     )) {
     $vrrTestPath = Join-Path $repositoryRoot "utilities\msi-claw-8-intel-vrr-range-fix\$vrrTest"
     & $vrrTestPath | Out-Host
@@ -377,7 +402,7 @@ foreach ($vrrTest in @(
 
 $cursorHelperPath = Join-Path $repositoryRoot 'utilities\msi-claw-8-intel-vrr-range-fix\ClawLab-Cursor-Refresh-Helper.exe'
 $cursorHelperAssembly = [Reflection.AssemblyName]::GetAssemblyName($cursorHelperPath)
-if ($cursorHelperAssembly.Version.ToString() -ne '2.3.0.0') {
+if ($cursorHelperAssembly.Version.ToString() -ne '3.0.0.0') {
     throw "Cursor Refresh Helper has unexpected assembly version $($cursorHelperAssembly.Version)."
 }
 $cursorHelperWpfSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'utilities\msi-claw-8-intel-vrr-range-fix\tools\CursorRefreshHelper\ClawLabCursorRefreshHelperWpf.cs') -Raw
@@ -409,6 +434,8 @@ foreach ($value in @(
     'RidevInputSink',
     'CursorRefreshControl.NativeWaitHandles',
     'CursorRefreshControl.SignalReady();',
+    'PresentationScope=DWM_COMPOSED_DESKTOP_SURFACES',
+    'IndependentFlipPolicy=APPLICATION_OWNED_NO_OVERRIDE',
     'WaitFailed'
 )) {
     if ($cursorHelperNativeSource -notmatch [regex]::Escape($value)) {
@@ -506,7 +533,7 @@ foreach ($forbiddenRangeMarker in @(
     }
 }
 
-# Public BAT files are intentionally thin localized wrappers in 2.3.0.
+# Public BAT files are intentionally thin localized wrappers in 3.0.0.
 # Test-Public-Installer-Matrix.ps1 validates every launcher-to-action route and
 # Test-ClawLab-VRR-Transaction.ps1 validates the centralized preflights,
 # one-UAC boundary, joint VRR/LFC verification and rollback sequencing.
@@ -517,7 +544,7 @@ foreach ($marker in @(
         'try { Remove-ExperimentalOverclockTrial }',
         '$backupPath,',
         "(Join-Path `$stateRoot 'MSI-Claw-Intel-LFC-Fix.ps1')",
-        'ClawLab-VRR-Privileged\2.3.0',
+        'ClawLab-VRR-Privileged\3.0.0',
         'Assert-ProtectedRuntimeIntegrity',
         'protected-runtime.json',
         'Remove-ProtectedExperimentalRuntime',
@@ -531,14 +558,14 @@ foreach ($marker in @(
 
 $trialScript = Get-Content -LiteralPath (Join-Path $repositoryRoot 'utilities\msi-claw-8-intel-vrr-range-fix\Experimental-Overclock-VRR-Trial.ps1') -Raw
 foreach ($marker in @(
-        "`$fixVersion = '2.3.0'",
+        "`$fixVersion = '3.0.0'",
         'ObservationSeconds = 30',
         'TimeoutSeconds 15',
         "-ToolAction 'SetSafe120ForTrial'",
         'UserConfirmed = $false',
         'Confirm-AdministratorOrRelaunch',
         'New-ClawLabLogonTaskSpec',
-        'ClawLab-VRR-Privileged\2.3.0',
+        'ClawLab-VRR-Privileged\3.0.0',
         'Initialize-ProtectedRuntimeDirectory',
         'DirectorySecurity',
         'Write-ProtectedRuntimeManifest',
@@ -591,6 +618,15 @@ if ($nestedGitDirectories.Count -gt 0) {
     throw "Nested Git repository found in the public project tree:`n$($nestedGitDirectories.FullName -join "`n")"
 }
 
+$signingKitTestPath = Join-Path $repositoryRoot 'signing\SignPath-ClawLab\scripts\Test-SignPathKit.ps1'
+if (-not (Test-Path -LiteralPath $signingKitTestPath -PathType Leaf)) {
+    throw 'The ClawLab SignPath structural test is missing.'
+}
+$signingKitResult = & $signingKitTestPath
+if ([string]$signingKitResult.Result -ne 'PASS') {
+    throw 'The ClawLab SignPath structural validation did not pass.'
+}
+
 [pscustomobject]@{
     Result = 'PASS'
     PublicFiles = $publicFiles.Count
@@ -599,4 +635,5 @@ if ($nestedGitDirectories.Count -gt 0) {
     InazumaKnownHashes = $requiredInazumaHashes.Count
     TheIsleProfileTest = 'PASS'
     VrrIntegrityValues = $requiredVrrValues.Count + 3
+    SignPathKit = 'PASS'
 }

@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '2.3.0',
+    [string]$Version = '3.0.0',
+    [string]$OutputDirectory = '',
+    [switch]$RequireDeterministicBuild,
     [switch]$ValidateOnly
 )
 
@@ -11,8 +13,16 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $packageName = 'MSI-Claw-Intel-VRR-Range-Fix'
 $expectedLfcVersion = '2.0.7'
-$expectedProtectedRuntimeVersion = '2.3.0'
-$distRoot = Join-Path $projectRoot 'dist'
+$expectedProtectedRuntimeVersion = '3.0.0'
+$distRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    Join-Path $projectRoot 'dist'
+}
+else {
+    [IO.Path]::GetFullPath($OutputDirectory)
+}
+if ($distRoot.TrimEnd('\') -eq $projectRoot.TrimEnd('\')) {
+    throw 'The release output directory cannot be the project root.'
+}
 $stagingRoot = Join-Path $distRoot ".staging-$packageName-$Version"
 $stagedPackageRoot = Join-Path $stagingRoot $packageName
 $archiveName = "$packageName-$Version.zip"
@@ -22,6 +32,70 @@ $archiveHashPath = "$archivePath.sha256.txt"
 $cursorHelperRelativePath = 'ClawLab-Cursor-Refresh-Helper.exe'
 $cursorHelperPath = Join-Path $projectRoot $cursorHelperRelativePath
 $cursorHelperBuilder = Join-Path $projectRoot 'tools\CursorRefreshHelper\Build-CursorRefreshHelper.ps1'
+
+function New-ClawLabDeterministicZip {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceDirectory,
+        [Parameter(Mandatory = $true)][string]$DestinationPath
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    $sourceFull = [IO.Path]::GetFullPath($SourceDirectory).TrimEnd('\')
+    $destinationFull = [IO.Path]::GetFullPath($DestinationPath)
+    if (-not (Test-Path -LiteralPath $sourceFull -PathType Container)) {
+        throw "Deterministic ZIP source directory is missing: $sourceFull"
+    }
+    if ($destinationFull.StartsWith(
+            $sourceFull + [IO.Path]::DirectorySeparatorChar,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The deterministic ZIP destination cannot be inside its source directory.'
+    }
+    [IO.Directory]::CreateDirectory((Split-Path $destinationFull -Parent)) | Out-Null
+    if (Test-Path -LiteralPath $destinationFull -PathType Leaf) {
+        [IO.File]::Delete($destinationFull)
+    }
+
+    $relativePaths = [string[]]@(
+        Get-ChildItem -LiteralPath $sourceFull -Recurse -File | ForEach-Object {
+            $_.FullName.Substring($sourceFull.Length + 1)
+        }
+    )
+    [Array]::Sort($relativePaths, [StringComparer]::Ordinal)
+
+    $fileStream = [IO.File]::Open(
+        $destinationFull,
+        [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::Write,
+        [IO.FileShare]::None
+    )
+    $archive = $null
+    try {
+        $archive = [IO.Compression.ZipArchive]::new(
+            $fileStream, [IO.Compression.ZipArchiveMode]::Create, $false)
+        $fixedTimestamp = [DateTimeOffset]::new(
+            1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+        foreach ($relativePath in $relativePaths) {
+            $entryName = $relativePath.Replace('\', '/')
+            $entry = $archive.CreateEntry(
+                $entryName, [IO.Compression.CompressionLevel]::Optimal)
+            $entry.LastWriteTime = $fixedTimestamp
+            $inputStream = [IO.File]::OpenRead((Join-Path $sourceFull $relativePath))
+            $outputStream = $null
+            try {
+                $outputStream = $entry.Open()
+                $inputStream.CopyTo($outputStream)
+            }
+            finally {
+                if ($null -ne $outputStream) { $outputStream.Dispose() }
+                $inputStream.Dispose()
+            }
+        }
+    }
+    finally {
+        if ($null -ne $archive) { $archive.Dispose() }
+        $fileStream.Dispose()
+    }
+}
 
 function Assert-ContainsLiteral {
     param(
@@ -115,6 +189,7 @@ $releaseFiles = @(
     [pscustomobject]@{ Source = 'INSTALL_30_120_VRR.bat'; Destination = 'INSTALL_30_120_VRR.bat' },
     [pscustomobject]@{ Source = 'SELECT_LANGUAGE.bat'; Destination = 'SELECT_LANGUAGE.bat' },
     [pscustomobject]@{ Source = 'CHECK_STATUS.bat'; Destination = 'CHECK_STATUS.bat' },
+    [pscustomobject]@{ Source = 'RUN_FULL_SUPPORT_DIAGNOSTIC.bat'; Destination = 'RUN_FULL_SUPPORT_DIAGNOSTIC.bat' },
     [pscustomobject]@{ Source = 'UPDATE_CURSOR_REFRESH_ENGINE.bat'; Destination = 'UPDATE_CURSOR_REFRESH_ENGINE.bat' },
     [pscustomobject]@{ Source = 'README.txt'; Destination = 'README.txt' },
     [pscustomobject]@{ Source = 'CHANGELOG.txt'; Destination = 'CHANGELOG.txt' },
@@ -149,6 +224,10 @@ $releaseFiles = @(
     [pscustomobject]@{ Source = 'ArcSync-Range-Policy.ps1'; Destination = 'scripts\ArcSync-Range-Policy.ps1' },
     [pscustomobject]@{ Source = 'Scheduled-Task-Persistence.ps1'; Destination = 'scripts\Scheduled-Task-Persistence.ps1' },
     [pscustomobject]@{ Source = 'ClawLab-Localization.ps1'; Destination = 'scripts\ClawLab-Localization.ps1' },
+    [pscustomobject]@{ Source = 'ClawLab-Privacy.ps1'; Destination = 'scripts\ClawLab-Privacy.ps1' },
+    [pscustomobject]@{ Source = 'ClawLab-System-Diagnostics.ps1'; Destination = 'scripts\ClawLab-System-Diagnostics.ps1' },
+    [pscustomobject]@{ Source = 'ClawLab-Support-Policy.ps1'; Destination = 'scripts\ClawLab-Support-Policy.ps1' },
+    [pscustomobject]@{ Source = 'ClawLab-Support-Diagnostic.ps1'; Destination = 'scripts\ClawLab-Support-Diagnostic.ps1' },
     [pscustomobject]@{ Source = 'tools\Select-ClawLab-Language.ps1'; Destination = 'scripts\Select-ClawLab-Language.ps1' },
     [pscustomobject]@{ Source = 'locales\messages.json'; Destination = 'scripts\locales\messages.json' },
     [pscustomobject]@{ Source = 'Experimental-Overclock-VRR-Trial.ps1'; Destination = 'scripts\Experimental-Overclock-VRR-Trial.ps1' },
@@ -162,7 +241,10 @@ $releaseFiles = @(
     [pscustomobject]@{ Source = 'docs\TECHNICAL_DETAILS.md'; Destination = 'docs\TECHNICAL_DETAILS.md' },
     [pscustomobject]@{ Source = 'docs\NEXUS_MODS.md'; Destination = 'docs\NEXUS_MODS.md' },
     [pscustomobject]@{ Source = 'docs\A1M_EDID_REFERENCE.md'; Destination = 'docs\A1M_EDID_REFERENCE.md' },
-    [pscustomobject]@{ Source = 'docs\RELEASE_NOTES_2.3.0.md'; Destination = 'docs\RELEASE_NOTES_2.3.0.md' },
+    [pscustomobject]@{ Source = 'docs\SUPPORT_POLICY.md'; Destination = 'docs\SUPPORT_POLICY.md' },
+    [pscustomobject]@{ Source = 'docs\PRIVACY.md'; Destination = 'docs\PRIVACY.md' },
+    [pscustomobject]@{ Source = 'docs\FULL_DIAGNOSTIC.md'; Destination = 'docs\FULL_DIAGNOSTIC.md' },
+    [pscustomobject]@{ Source = 'docs\RELEASE_NOTES_3.0.0.md'; Destination = 'docs\RELEASE_NOTES_3.0.0.md' },
 
     [pscustomobject]@{ Source = 'tools\Test-A1M-Edid.ps1'; Destination = 'SOURCE\Test-A1M-Edid.ps1' },
     [pscustomobject]@{ Source = 'tools\Test-Lfc-Backup-Identity.ps1'; Destination = 'SOURCE\Test-Lfc-Backup-Identity.ps1' },
@@ -179,6 +261,7 @@ $releaseFiles = @(
     [pscustomobject]@{ Source = 'tools\Test-Normalization-Compensation.ps1'; Destination = 'SOURCE\Test-Normalization-Compensation.ps1' },
     [pscustomobject]@{ Source = 'tools\Test-Lfc-Factory-Defaults-Recovery.ps1'; Destination = 'SOURCE\Test-Lfc-Factory-Defaults-Recovery.ps1' },
     [pscustomobject]@{ Source = 'tools\Test-Stable-Same-Profile-Repair.ps1'; Destination = 'SOURCE\Test-Stable-Same-Profile-Repair.ps1' },
+    [pscustomobject]@{ Source = 'tools\Test-ClawLab-Support-Diagnostic.ps1'; Destination = 'SOURCE\Test-ClawLab-Support-Diagnostic.ps1' },
     [pscustomobject]@{ Source = 'tests\Test-ClawLab-Localization.ps1'; Destination = 'SOURCE\Test-ClawLab-Localization.ps1' },
     [pscustomobject]@{ Source = 'tools\CursorRefreshHelper\ClawLabCursorRefreshHelperWpf.cs'; Destination = 'SOURCE\CursorRefreshHelper\ClawLabCursorRefreshHelperWpf.cs' },
     [pscustomobject]@{ Source = 'tools\CursorRefreshHelper\ClawLabCursorRefreshNativeDxgi.cs'; Destination = 'SOURCE\CursorRefreshHelper\ClawLabCursorRefreshNativeDxgi.cs' },
@@ -234,7 +317,8 @@ foreach ($releaseFile in $releaseFiles) {
 }
 $expectedRootFiles = @(
     'INSTALL_30_120_VRR.bat', 'INSTALL_48_120_VRR.bat',
-    'SELECT_LANGUAGE.bat', 'CHECK_STATUS.bat', 'UPDATE_CURSOR_REFRESH_ENGINE.bat', 'README.txt',
+    'SELECT_LANGUAGE.bat', 'CHECK_STATUS.bat', 'RUN_FULL_SUPPORT_DIAGNOSTIC.bat',
+    'UPDATE_CURSOR_REFRESH_ENGINE.bat', 'README.txt',
     'CHANGELOG.txt', 'LICENSE.txt', 'FILES_SHA256.txt'
 )
 $requiredStructuredEntries = @(
@@ -244,6 +328,10 @@ $requiredStructuredEntries = @(
     'scripts/ClawLab-VRR-Transaction.ps1',
     'scripts/Scheduled-Task-Persistence.ps1',
     'scripts/ClawLab-Localization.ps1',
+    'scripts/ClawLab-Privacy.ps1',
+    'scripts/ClawLab-System-Diagnostics.ps1',
+    'scripts/ClawLab-Support-Policy.ps1',
+    'scripts/ClawLab-Support-Diagnostic.ps1',
     'scripts/Select-ClawLab-Language.ps1',
     'scripts/locales/messages.json',
     'scripts/MSI-Claw-VRR-Fix.ps1',
@@ -260,8 +348,12 @@ $requiredStructuredEntries = @(
     'SOURCE/Test-Lfc-Factory-Defaults-Recovery.ps1',
     'SOURCE/Test-Stable-Same-Profile-Repair.ps1',
     'SOURCE/Test-Public-Installer-Matrix.ps1',
+    'SOURCE/Test-ClawLab-Support-Diagnostic.ps1',
     'SOURCE/CursorRefreshHelper/ClawLabCursorRefreshNativeDxgi.cs',
-    'docs/RELEASE_NOTES_2.3.0.md'
+    'docs/SUPPORT_POLICY.md',
+    'docs/PRIVACY.md',
+    'docs/FULL_DIAGNOSTIC.md',
+    'docs/RELEASE_NOTES_3.0.0.md'
 )
 $plannedEntries = @($releaseFiles | ForEach-Object {
         ([string]$_.Destination).Replace('\', '/')
@@ -290,9 +382,36 @@ foreach ($relativePath in $retiredPublicFiles) {
     }
 }
 
-& $cursorHelperBuilder -OutputDirectory $projectRoot | Out-Host
+$cursorHelperBuild = & $cursorHelperBuilder -OutputDirectory $projectRoot `
+    -RequireDeterministic:$RequireDeterministicBuild
+$cursorHelperBuild | Out-Host
 if (-not (Test-Path -LiteralPath $cursorHelperPath -PathType Leaf)) {
     throw 'Cursor Refresh Helper build did not produce the expected executable.'
+}
+if ([bool]$cursorHelperBuild.Deterministic) {
+    $systemTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $helperDeterminismRoot = Join-Path $systemTempRoot (
+        'ClawLab-Cursor-Determinism-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        $determinismBuild = & $cursorHelperBuilder -OutputDirectory $helperDeterminismRoot `
+            -RequireDeterministic
+        $determinismBuild | Out-Host
+        $determinismHelperPath = Join-Path $helperDeterminismRoot $cursorHelperRelativePath
+        $primaryHelperHash = (Get-FileHash -LiteralPath $cursorHelperPath -Algorithm SHA256).Hash
+        $determinismHelperHash = (Get-FileHash -LiteralPath $determinismHelperPath -Algorithm SHA256).Hash
+        if ($primaryHelperHash -cne $determinismHelperHash) {
+            throw 'Cursor Refresh Helper compilation is not deterministic.'
+        }
+    }
+    finally {
+        $helperDeterminismFull = [IO.Path]::GetFullPath($helperDeterminismRoot)
+        if ($helperDeterminismFull.StartsWith(
+                $systemTempRoot + [IO.Path]::DirectorySeparatorChar,
+                [StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $helperDeterminismFull -PathType Container)) {
+            [IO.Directory]::Delete($helperDeterminismFull, $true)
+        }
+    }
 }
 $cursorHelperAssembly = [Reflection.AssemblyName]::GetAssemblyName($cursorHelperPath)
 if ($cursorHelperAssembly.Version.ToString() -ne "$Version.0") {
@@ -303,9 +422,13 @@ $cursorHelperWpfSourceText = [IO.File]::ReadAllText(
     [Text.Encoding]::UTF8)
 foreach ($value in @(
         '1500L / 1000L', 'NearBlackBrush', 'RegisterRawInputDevices',
-        'SetProcessWorkingSetSize', 'timeEndPeriod(1)', 'WaitForInteractiveDesktop();',
-        'StartupWarmupTicks', 'BeginStartupWarmup();',
-        'GetShellWindow()', 'DwmIsCompositionEnabled', "AssemblyVersion(`"$Version.0`")"
+        'SetProcessWorkingSetSize', 'timeEndPeriod(1)', 'WaitForDesktopComposition();',
+        'StartupWarmupTicks', '60000L / 1000L', 'BeginStartupWarmup();',
+        'TimeSpan.FromMilliseconds(1500)', 'WmClawLabDesktopActivity',
+        'DwmIsCompositionEnabled', "AssemblyVersion(`"$Version.0`")",
+        'suppressedDesktopActivityEvents++',
+        'TryGetManagedMaximumRefreshHz',
+        '1000.0 / targetRefreshHz'
     )) {
     Assert-ContainsLiteral -Text $cursorHelperWpfSourceText -Value $value -Label 'Cursor Refresh WPF fallback source'
 }
@@ -318,7 +441,16 @@ foreach ($value in @(
         'CursorRefreshControl.NativeWaitHandles', 'CursorRefreshControl.SignalReady();',
         'CursorRefreshControl.WriteRuntimeState(', 'WaitFailed',
         'ClearRenderTargetViewVtableIndex', 'ALTERNATING_OPAQUE_NEAR_BLACK',
-        'GCHandleType.Pinned'
+        'GCHandleType.Pinned', 'DesktopActivityHook', 'EventSystemForeground',
+        'EventObjectFocus', 'SuppressedMouseEvents=', 'DesktopActivityHooks=',
+        'STARTUP_RESYNC_VISIBLE_CURSOR_ACTIVITY_STEAM_HOLD',
+        'ForegroundShellHold=STEAM_CLIENT_ONLY',
+        'ControllerHiddenPolicy=STEAM_HOLD_ONLY',
+        'SuppressedDesktopActivityEvents=',
+        'INDEPENDENT_SYNC0_PACED_TO_MANAGED_MAXIMUM',
+        'MANAGED_PROFILE_EXPECTED_MAXIMUM',
+        'HIGH_RES_WAITABLE_TIMER',
+        'present(swapChain, 0, 0)'
     )) {
     Assert-ContainsLiteral -Text $cursorHelperNativeSourceText -Value $value -Label 'Cursor Refresh native DXGI source'
 }
@@ -327,6 +459,9 @@ foreach ($forbiddenMarker in @('GetRawInputData', 'AllocHGlobal', 'FreeHGlobal')
         $cursorHelperNativeSourceText.Contains($forbiddenMarker)) {
         throw "Cursor Refresh Helper reintroduced a per-packet allocation path: $forbiddenMarker"
     }
+}
+if ($cursorHelperWpfSourceText.Contains('GetShellWindow()')) {
+    throw 'Cursor Refresh Helper reintroduced the unreliable classic-shell startup gate.'
 }
 
 $mainVrrPath = Join-Path $projectRoot 'MSI-Claw-VRR-Fix.ps1'
@@ -379,7 +514,7 @@ $expectedPayloadKey = (@($expectedProtectedPayload | Sort-Object) -join '|')
 foreach ($payload in $protectedPayloads) {
     if ($payload.Count -ne $expectedProtectedPayload.Count -or
         (@($payload | Sort-Object) -join '|') -cne $expectedPayloadKey) {
-        throw 'Protected runtime payload definitions are not identical and complete for 2.3.0.'
+        throw 'Protected runtime payload definitions are not identical and complete for 3.0.0.'
     }
 }
 
@@ -406,6 +541,7 @@ $crossShellTests = @(
     'tools\Test-Normalization-Compensation.ps1',
     'tools\Test-Lfc-Factory-Defaults-Recovery.ps1',
     'tools\Test-Stable-Same-Profile-Repair.ps1',
+    'tools\Test-ClawLab-Support-Diagnostic.ps1',
     'tools\Test-Public-Installer-Matrix.ps1',
     'tools\Test-A1M-Edid.ps1',
     'tools\Test-Experimental-Overclock-Edids.ps1',
@@ -481,6 +617,10 @@ if (Test-Path -LiteralPath $archiveHashPath) {
 if (Test-Path -LiteralPath $hashPath) {
     [IO.File]::Delete($hashPath)
 }
+$archiveReproPath = "$archivePath.repro-check.zip"
+if (Test-Path -LiteralPath $archiveReproPath) {
+    [IO.File]::Delete($archiveReproPath)
+}
 New-Item -ItemType Directory -Path $stagedPackageRoot -Force | Out-Null
 
 $buildSucceeded = $false
@@ -500,9 +640,14 @@ try {
     [IO.File]::WriteAllLines(
         (Join-Path $stagedPackageRoot 'FILES_SHA256.txt'), $manifest, [Text.Encoding]::ASCII)
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory(
-        $stagingRoot, $archivePath, [IO.Compression.CompressionLevel]::Optimal, $false)
+    New-ClawLabDeterministicZip -SourceDirectory $stagingRoot -DestinationPath $archivePath
+    New-ClawLabDeterministicZip -SourceDirectory $stagingRoot -DestinationPath $archiveReproPath
+    $archiveDeterministicHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+    $archiveReproHash = (Get-FileHash -LiteralPath $archiveReproPath -Algorithm SHA256).Hash
+    if ($archiveDeterministicHash -cne $archiveReproHash) {
+        throw 'Release ZIP creation is not deterministic for identical staged input.'
+    }
+    [IO.File]::Delete($archiveReproPath)
 
     $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
@@ -606,6 +751,9 @@ finally {
     if (Test-Path -LiteralPath $stagingRoot) {
         [IO.Directory]::Delete($stagingRoot, $true)
     }
+    if (Test-Path -LiteralPath $archiveReproPath -PathType Leaf) {
+        [IO.File]::Delete($archiveReproPath)
+    }
     if (-not $buildSucceeded) {
         foreach ($failedArtifact in @($archivePath, $archiveHashPath, $hashPath)) {
             if (Test-Path -LiteralPath $failedArtifact -PathType Leaf) {
@@ -622,4 +770,6 @@ finally {
     Sha256 = $releaseHash.ToUpperInvariant()
     Entries = $entryCount
     Version = $Version
+    DeterministicArchive = $true
+    DeterministicHelper = [bool]$cursorHelperBuild.Deterministic
 }

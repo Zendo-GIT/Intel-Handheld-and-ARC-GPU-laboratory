@@ -66,7 +66,7 @@ Assert-Test -Condition (Test-Path -LiteralPath $coordinatorPath -PathType Leaf) 
 $coordinatorText = [IO.File]::ReadAllText($coordinatorPath, [Text.Encoding]::UTF8)
 
 foreach ($marker in @(
-        "`$script:CoordinatorVersion = '2.3.0'",
+        "`$script:CoordinatorVersion = '3.0.0'",
         "`$script:StableActions = @('Install30', 'Install48')",
         'VRR_AND_LFC_VERIFIED',
         'Invoke-ClawLabExactRestore',
@@ -92,7 +92,7 @@ Assert-Test -Condition (Test-Path -LiteralPath $trialPath -PathType Leaf) `
     -Message 'Experimental-Overclock-VRR-Trial.ps1 is missing.'
 $trialText = [IO.File]::ReadAllText($trialPath, [Text.Encoding]::UTF8)
 foreach ($marker in @(
-        "`$fixVersion = '2.3.0'",
+        "`$fixVersion = '3.0.0'",
         'ObservationSeconds = $trialObservationSeconds',
         "-ToolAction 'ApplyExperimentalTrial' -TimeoutSeconds 15",
         'Invoke-ExperimentalObservationUi -Trial $trial',

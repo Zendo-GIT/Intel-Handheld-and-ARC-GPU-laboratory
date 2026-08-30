@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <!-- GitHub upload-artifact wraps the constant signing bundle in another ZIP. -->
+  <zip-file>
+    <zip-file path="ClawLab-VRR-Signing-Bundle.zip">
+      <directory path="MSI-Claw-Intel-VRR-Range-Fix/scripts">
+        <pe-file
+          path="ClawLab-Cursor-Refresh-Helper.exe"
+          product-name="MSI Claw Intel VRR Range Fix"
+          product-version="${version}.0"
+          file-version="${version}.0"
+          company-name="ClawLab"
+          original-filename="ClawLab-Cursor-Refresh-Helper.exe">
+          <authenticode-sign
+            hash-algorithm="sha256"
+            description="ClawLab MSI Claw Intel VRR Range Fix"
+            description-url="https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory" />
+        </pe-file>
+        <powershell-file-set>
+          <include path="*.ps1" min-matches="18" max-matches="18" />
+          <for-each>
+            <authenticode-sign
+              hash-algorithm="sha256"
+              description="ClawLab MSI Claw Intel VRR Range Fix"
+              description-url="https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory" />
+          </for-each>
+        </powershell-file-set>
+        <windows-script-file-set>
+          <include path="*.vbs" min-matches="3" max-matches="3" />
+          <for-each>
+            <authenticode-sign
+              hash-algorithm="sha256"
+              description="ClawLab MSI Claw Intel VRR Range Fix"
+              description-url="https://github.com/Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory" />
+          </for-each>
+        </windows-script-file-set>
+      </directory>
+    </zip-file>
+  </zip-file>
+</artifact-configuration>

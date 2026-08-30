@@ -1,5 +1,56 @@
 # Changelog
 
+## 2026-08-26
+
+- Prepared, but did not activate, the SignPath Foundation signing path for
+  future MSI Claw Intel VRR Range Fix releases. Release 3.0.0 is the designated
+  unsigned archive and becomes immutable after its first publication; 3.0.1 is
+  the intended first signed candidate after external project approval and test
+  signing.
+- Added a pinned Microsoft-signed Roslyn bootstrap, byte-reproducible helper
+  and ZIP builds, an exact 1 EXE / 18 PS1 / 3 VBS SignPath allowlist,
+  post-signing Authenticode/timestamp verification, SHA-256 manifests and
+  GitHub provenance attestations.
+- Added separate fail-closed test- and release-certificate paths, public code
+  signing/security policies, account configuration and application material,
+  onboarding/release checklists, a complete French tutorial and cross-shell
+  signing-kit regression tests.
+
+## 2026-08-23
+
+- Prepared MSI Claw Intel VRR Range Fix 3.0.0 as the diagnostic-first ClawLab
+  generation. It adds a mandatory localized support questionnaire, targeted
+  read-only Windows/Intel/ClawLab measurements, automatic consistency and
+  eligibility decisions, and exact documentation requirements for custom
+  Windows builds and modification tools.
+- Added offline, whitelist-based privacy protection: machine aliases follow
+  `CLAW_<MODEL>_1`, identities and paths are anonymized, sensitive patterns are
+  removed, and a fail-closed scan prevents ZIP creation when a leak is detected.
+  Reports remain local, require user preview and contain a SHA-256 manifest.
+- Added full support/privacy documentation, a dedicated GitHub diagnostic issue
+  form and cross-shell regression tests while retaining the validated VRR/LFC,
+  experimental-overclock and exact transactional recovery behavior.
+- Made the tools-ever-used answer authoritative, eliminating a duplicate CRU
+  history question, and preserved dotted software-version evidence without
+  weakening the fail-closed removal of real IP addresses.
+- Made pending-restart analysis component-aware: the recurrent, trust-verified
+  Microsoft Gaming Services proxy cleanup is informational when it is the only
+  operation, while every other pending operation remains warning-worthy and
+  raw paths stay excluded from support archives.
+- Added verified same-stable-profile migration to VRR Fix 3.0.0 for every
+  recognized 1.0.0–2.3.0 installation. Historical schemas are converted without
+  replacing original Intel backups; cross-profile and experimental upgrades
+  still require Restore. Stable profiles select Windows 120 Hz and confirmed
+  experimental profiles select their exact 144/165/180/192 Hz maximum.
+- Finalized the 3.0 Cursor Refresh Engine with an independent DXGI cadence at
+  the managed profile maximum, an exact foreground Steam hold and suppression
+  of hidden non-Steam focus wakes. This removes the current-VRR-floor feedback
+  loop while reducing helper-driven floor/ceiling flicker in controller use.
+- Added runtime schema-5 cadence/suppression evidence and explicit handling for
+  Special K `LFC xN` reports. Its VBlank/FPS heuristic is now correlated with
+  direct Intel flags and controlled 32–35 FPS off/on testing before any global
+  LFC change is considered.
+
 ## 2026-08-19
 
 - Added The Isle: Evrima MSI Claw Performance Fix 1.0.0 for game version

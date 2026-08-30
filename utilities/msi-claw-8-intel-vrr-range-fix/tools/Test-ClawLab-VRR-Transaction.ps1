@@ -65,6 +65,11 @@ Assert-Test -Condition ($parseErrors.Count -eq 0) `
 
 $source = [IO.File]::ReadAllText($coordinatorPath, [Text.Encoding]::UTF8)
 $vrrCoreSource = [IO.File]::ReadAllText($vrrCorePath, [Text.Encoding]::UTF8)
+Assert-Test -Condition ($source.Contains(
+        "(`$null -ne `$installDisposition -and`r`n                [string]`$installDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE')") -or
+    $source.Contains(
+        "(`$null -ne `$installDisposition -and`n                [string]`$installDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE')")) `
+    -Message 'Maintenance actions can still dereference a null install disposition before reaching their own branch.'
 Assert-Test -Condition ([regex]::Matches($source, '(?i)-Verb\s+RunAs').Count -eq 1) `
     -Message 'The coordinator must contain exactly one UAC elevation boundary.'
 Assert-Test -Condition ($source.Contains('if ([bool]$Identity.IsAdministrator)') -and
@@ -191,7 +196,7 @@ Assert-Test -Condition ($factoryLfcCommitIndex -gt $factoryVrrIndex) `
 $journalSid = 'S-1-5-21-100-200-300-1001'
 $recoverableExperimentalJournal = [pscustomobject]@{
     SchemaVersion = 1
-    CoordinatorVersion = '2.3.0'
+    CoordinatorVersion = '3.0.0'
     TransactionId = [Guid]::NewGuid().ToString()
     Action = 'Install48_180'
     CallerSid = $journalSid
@@ -290,10 +295,14 @@ Assert-Test -Condition ($source -match '\$actualSession\s+-ne\s+__SESSION__' -an
 
 function New-TestInstallState {
     param(
-        [string]$FixVersion = '2.3.0',
+        [string]$FixVersion = '3.0.0',
         [string]$LfcToolVersion = '2.0.7',
         [string]$Guard = 'CLEAN',
         [string]$ManagedMode = 'NONE',
+        [string]$ManagedRecordVersion = '3.0.0',
+        [string]$SameProfileUpgradeIdentity = 'NONE',
+        [string]$SameProfileUpgradeSourceVersion = 'NONE',
+        [string]$SameProfileUpgradeModeCandidate = 'NONE',
         [string]$VrrState = 'DRIVER_PROFILE_CONSTRAINED',
         [string]$DriverProfile = 'RECOMMENDED',
         [string]$EdidOverride = 'NONE',
@@ -323,6 +332,7 @@ function New-TestInstallState {
         [string]$IntelGraphicsStartup = 'INTEL_DEFAULT',
         [string]$ThirdPartyEdidOverrideValues = 'NONE',
         [string]$PanelEdidSha256 = ('A' * 64),
+        [string]$ActiveEdidSha256 = ('A' * 64),
         [bool]$LfcRestoreTombstonePresent = $false,
         [bool]$LfcRestoreFinalizedPresent = $false,
         [bool]$LfcRestoreFinalizedVerified = $false,
@@ -338,9 +348,14 @@ function New-TestInstallState {
             DriverProfile = $DriverProfile
             ProfileSwitchGuard = $Guard
             ManagedMode = $ManagedMode
+            ManagedRecordVersion = $ManagedRecordVersion
+            SameProfileUpgradeIdentity = $SameProfileUpgradeIdentity
+            SameProfileUpgradeSourceVersion = $SameProfileUpgradeSourceVersion
+            SameProfileUpgradeModeCandidate = $SameProfileUpgradeModeCandidate
             OriginalProfileSaved = $VrrBackupPresent
             BackupPath = $VrrBackupPath
             EdidOverride = $EdidOverride
+            ActiveEdidSha256 = $ActiveEdidSha256
             DriverActiveRange = $DriverActiveRange
             ArcSyncPolicy = $ArcSyncPolicy
             ArcSyncVerification = $ArcSyncVerification
@@ -501,12 +516,17 @@ foreach ($unsafeFreshState in @(
 
 function New-TestRepairState {
     param(
-        [ValidateSet('Install30', 'Install48')][string]$Action,
+        [ValidateSet(
+            'Install30', 'Install48',
+            'Install48_144', 'Install48_165', 'Install48_180', 'Install48_192',
+            'Install30_144', 'Install30_165', 'Install30_180', 'Install30_192'
+        )][string]$Action,
         [string]$Guard = 'INCONSISTENT_RESTORE_REQUIRED',
         [string]$VrrStartupReapply = 'NOT_INSTALLED',
         [string]$LfcStartupPersistence = 'NOT_INSTALLED'
     )
 
+    $profile = Get-ClawLabRequestedProfileIdentity -RequestedAction $Action
     if ($Action -eq 'Install30') {
         return New-TestInstallState -Guard $Guard -ManagedMode CLAWLAB_30_120 `
             -VrrState CLAWLAB_30_120_ACTIVE -EdidOverride CLAWLAB_30_120 `
@@ -520,31 +540,197 @@ function New-TestRepairState {
             -HighFpsSolutionEnabled $false -VrrStartupReapply $VrrStartupReapply `
             -LfcStartupPersistence $LfcStartupPersistence
     }
+    if ($Action -eq 'Install48') {
+        return New-TestInstallState -Guard $Guard -ManagedMode OFFICIAL_48_120 `
+            -VrrState OFFICIAL_48_120_ACTIVE -EdidOverride NONE `
+            -DriverProfile EXCELLENT `
+            -DriverActiveRange '48-120 Hz' -ArcSyncPolicy INTEL_EXCELLENT_REQUIRED `
+            -ArcSyncVerification EXCELLENT_EXACT -VrrBackupPresent $true `
+            -LfcManagedMode OFFICIAL_48_120 -LfcExpectedRange '48-120 Hz' `
+            -LfcBackupPresent $true -LfcIdentityState STABLE_IDENTITY_VERIFIED `
+            -LfcTransitionState CLAWLAB_LFC_FIX_ACTIVE -LfcMinimumHz 48 `
+            -LfcMaximumHz 120 -LowFpsSolutionEnabled $false `
+            -HighFpsSolutionEnabled $false -VrrStartupReapply $VrrStartupReapply `
+            -LfcStartupPersistence $LfcStartupPersistence
+    }
 
-    return New-TestInstallState -Guard $Guard -ManagedMode OFFICIAL_48_120 `
-        -VrrState OFFICIAL_48_120_ACTIVE -EdidOverride NONE `
-        -DriverProfile EXCELLENT `
-        -DriverActiveRange '48-120 Hz' -ArcSyncPolicy INTEL_EXCELLENT_REQUIRED `
-        -ArcSyncVerification EXCELLENT_EXACT -VrrBackupPresent $true `
-        -LfcManagedMode OFFICIAL_48_120 -LfcExpectedRange '48-120 Hz' `
-        -LfcBackupPresent $true -LfcIdentityState STABLE_IDENTITY_VERIFIED `
-        -LfcTransitionState CLAWLAB_LFC_FIX_ACTIVE -LfcMinimumHz 48 `
-        -LfcMaximumHz 120 -LowFpsSolutionEnabled $false `
-        -HighFpsSolutionEnabled $false -VrrStartupReapply $VrrStartupReapply `
-        -LfcStartupPersistence $LfcStartupPersistence
+    return New-TestInstallState -Guard $Guard -ManagedMode ([string]$profile.Mode) `
+        -VrrState ([string]$profile.State) -EdidOverride ([string]$profile.Override) `
+        -DriverProfile EXCELLENT -DriverActiveRange ([string]$profile.Range) `
+        -ArcSyncPolicy INTEL_EXCELLENT_REQUIRED -ArcSyncVerification EXCELLENT_EXACT `
+        -VrrBackupPresent $true -LfcManagedMode ([string]$profile.Mode) `
+        -LfcExpectedRange ([string]$profile.Range) -LfcBackupPresent $true `
+        -LfcIdentityState STABLE_IDENTITY_VERIFIED `
+        -LfcTransitionState CLAWLAB_LFC_FIX_ACTIVE `
+        -LfcMinimumHz ([float]$profile.MinimumHz) -LfcMaximumHz ([float]$profile.MaximumHz) `
+        -LowFpsSolutionEnabled $false -HighFpsSolutionEnabled $false `
+        -VrrStartupReapply $VrrStartupReapply -LfcStartupPersistence $LfcStartupPersistence
 }
 
 foreach ($repairCase in @(
         [pscustomobject]@{ Action = 'Install30'; Mode = 'CLAWLAB_30_120' },
-        [pscustomobject]@{ Action = 'Install48'; Mode = 'OFFICIAL_48_120' }
+        [pscustomobject]@{ Action = 'Install48'; Mode = 'OFFICIAL_48_120' },
+        [pscustomobject]@{ Action = 'Install48_144'; Mode = 'CLAWLAB_48_144' },
+        [pscustomobject]@{ Action = 'Install48_165'; Mode = 'CLAWLAB_48_165' },
+        [pscustomobject]@{ Action = 'Install48_180'; Mode = 'CLAWLAB_48_180' },
+        [pscustomobject]@{ Action = 'Install48_192'; Mode = 'CLAWLAB_48_192' },
+        [pscustomobject]@{ Action = 'Install30_144'; Mode = 'CLAWLAB_30_144' },
+        [pscustomobject]@{ Action = 'Install30_165'; Mode = 'CLAWLAB_30_165' },
+        [pscustomobject]@{ Action = 'Install30_180'; Mode = 'CLAWLAB_30_180' },
+        [pscustomobject]@{ Action = 'Install30_192'; Mode = 'CLAWLAB_30_192' }
     )) {
     $state = New-TestRepairState -Action $repairCase.Action
     $disposition = Get-ClawLabInstallDispositionFromState -RequestedAction $repairCase.Action `
         -Vrr $state.Vrr -Lfc $state.Lfc -VrrOriginalBackupVerified $true `
         -TrialArtifactsAbsent $true -RecoveryClear $true
     Assert-Test -Condition ([string]$disposition.Disposition -eq 'REPAIRABLE_SAME_MODE') `
-        -Message "Exact same stable profile repair was refused: $($repairCase.Action)"
+        -Message "Exact same profile repair was refused: $($repairCase.Action)"
 }
+
+$confirmedExperimentalWithTrialArtifacts = New-TestRepairState -Action Install48_180
+Assert-Throws -Operation {
+    [void](Get-ClawLabInstallDispositionFromState -RequestedAction Install48_180 `
+            -Vrr $confirmedExperimentalWithTrialArtifacts.Vrr `
+            -Lfc $confirmedExperimentalWithTrialArtifacts.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $false `
+            -RecoveryClear $true)
+} -ExpectedMessage 'CLAWLAB_RESTORE_REQUIRED_BEFORE_INSTALL'
+
+$historicalStableVersions = @(
+    '1.0.0', '1.0.1', '1.0.2', '1.0.3',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3',
+    '2.1.0', '2.1.1', '2.1.2', '2.2.0', '2.2.1', '2.3.0'
+)
+foreach ($legacyVersion in $historicalStableVersions) {
+    foreach ($legacyCase in @(
+            [pscustomobject]@{
+                Action = 'Install30'; Mode = 'CLAWLAB_30_120'
+                Guard = if ($legacyVersion -in @('1.0.0', '1.0.1')) {
+                    'LEGACY_MATCHING_OVERRIDE'
+                }
+                else { 'OLDER_VERSION_RESTORE_REQUIRED' }
+            },
+            [pscustomobject]@{
+                Action = 'Install48'; Mode = 'OFFICIAL_48_120'
+                Guard = if ($legacyVersion -in @('1.0.0', '1.0.1')) {
+                    'RESTORE_REQUIRED'
+                }
+                else { 'OLDER_VERSION_RESTORE_REQUIRED' }
+            }
+        )) {
+        $legacy = New-TestRepairState -Action $legacyCase.Action -Guard $legacyCase.Guard
+        $legacy.Vrr.ManagedRecordVersion = if ($legacyVersion -in @('1.0.0', '1.0.1')) {
+            'NONE'
+        }
+        else { $legacyVersion }
+        $legacy.Vrr.SameProfileUpgradeIdentity = 'VERIFIED_SAME_PROFILE_UPGRADE'
+        $legacy.Vrr.SameProfileUpgradeSourceVersion = $legacyVersion
+        $legacy.Vrr.SameProfileUpgradeModeCandidate = $legacyCase.Mode
+        $legacyDisposition = Get-ClawLabInstallDispositionFromState `
+            -RequestedAction $legacyCase.Action -Vrr $legacy.Vrr -Lfc $legacy.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true `
+            -RecoveryClear $true
+        Assert-Test -Condition (
+            [string]$legacyDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE' -and
+            [string]$legacyDisposition.UpgradeSourceVersion -eq $legacyVersion
+        ) -Message "Verified same-profile upgrade was refused for $legacyVersion / $($legacyCase.Action)."
+    }
+}
+
+$historicalExperimentalCases = @(
+    [pscustomobject]@{ Version = '1.0.2'; Actions = @('Install48_144') },
+    [pscustomobject]@{ Version = '1.0.3'; Actions = @('Install48_144') },
+    [pscustomobject]@{ Version = '2.0.0'; Actions = @('Install48_144', 'Install30_144') },
+    [pscustomobject]@{ Version = '2.0.1'; Actions = @('Install48_144', 'Install30_144') },
+    [pscustomobject]@{
+        Version = '2.2.0'
+        Actions = @(
+            'Install48_144', 'Install48_165', 'Install48_180',
+            'Install30_144', 'Install30_165', 'Install30_180'
+        )
+    },
+    [pscustomobject]@{
+        Version = '2.2.1'
+        Actions = @(
+            'Install48_144', 'Install48_165', 'Install48_180', 'Install48_192',
+            'Install30_144', 'Install30_165', 'Install30_180', 'Install30_192'
+        )
+    },
+    [pscustomobject]@{
+        Version = '2.3.0'
+        Actions = @(
+            'Install48_144', 'Install48_165', 'Install48_180', 'Install48_192',
+            'Install30_144', 'Install30_165', 'Install30_180', 'Install30_192'
+        )
+    }
+)
+foreach ($historicalExperimentalCase in $historicalExperimentalCases) {
+    foreach ($historicalExperimentalAction in $historicalExperimentalCase.Actions) {
+        $profile = Get-ClawLabRequestedProfileIdentity `
+            -RequestedAction $historicalExperimentalAction
+        $legacyExperimental = New-TestRepairState `
+            -Action $historicalExperimentalAction -Guard OLDER_VERSION_RESTORE_REQUIRED
+        $legacyExperimental.Vrr.ManagedRecordVersion = $historicalExperimentalCase.Version
+        $legacyExperimental.Vrr.SameProfileUpgradeIdentity = 'VERIFIED_SAME_PROFILE_UPGRADE'
+        $legacyExperimental.Vrr.SameProfileUpgradeSourceVersion = $historicalExperimentalCase.Version
+        $legacyExperimental.Vrr.SameProfileUpgradeModeCandidate = [string]$profile.Mode
+        $legacyExperimentalDisposition = Get-ClawLabInstallDispositionFromState `
+            -RequestedAction $historicalExperimentalAction `
+            -Vrr $legacyExperimental.Vrr -Lfc $legacyExperimental.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true `
+            -RecoveryClear $true
+        Assert-Test -Condition (
+            [string]$legacyExperimentalDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE'
+        ) -Message "Historical experimental same-profile update was refused: $($historicalExperimentalCase.Version) / $historicalExperimentalAction."
+    }
+}
+
+$unsupportedHistoricalExperimental = New-TestRepairState `
+    -Action Install30_144 -Guard OLDER_VERSION_RESTORE_REQUIRED
+$unsupportedHistoricalExperimental.Vrr.ManagedRecordVersion = '1.0.2'
+$unsupportedHistoricalExperimental.Vrr.SameProfileUpgradeIdentity = 'VERIFIED_SAME_PROFILE_UPGRADE'
+$unsupportedHistoricalExperimental.Vrr.SameProfileUpgradeSourceVersion = '1.0.2'
+$unsupportedHistoricalExperimental.Vrr.SameProfileUpgradeModeCandidate = 'CLAWLAB_30_144'
+Assert-Throws -Operation {
+    [void](Get-ClawLabInstallDispositionFromState -RequestedAction Install30_144 `
+            -Vrr $unsupportedHistoricalExperimental.Vrr `
+            -Lfc $unsupportedHistoricalExperimental.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true `
+            -RecoveryClear $true)
+} -ExpectedMessage 'CLAWLAB_RESTORE_REQUIRED_BEFORE_INSTALL'
+
+# Releases through 2.0.0 had no LFC component. A proved, untouched Intel
+# factory LFC state is a safe first LFC baseline during the same-profile VRR
+# migration; an unknown modified LFC state remains blocked.
+$preLfcUpgrade = New-TestRepairState -Action Install30 -Guard LEGACY_MATCHING_OVERRIDE
+$preLfcUpgrade.Vrr.ManagedRecordVersion = 'NONE'
+$preLfcUpgrade.Vrr.SameProfileUpgradeIdentity = 'VERIFIED_SAME_PROFILE_UPGRADE'
+$preLfcUpgrade.Vrr.SameProfileUpgradeSourceVersion = '1.0.0'
+$preLfcUpgrade.Vrr.SameProfileUpgradeModeCandidate = 'CLAWLAB_30_120'
+$preLfcUpgrade.Lfc = (New-TestInstallState -LfcMinimumHz 30).Lfc
+$preLfcDisposition = Get-ClawLabInstallDispositionFromState `
+    -RequestedAction Install30 -Vrr $preLfcUpgrade.Vrr -Lfc $preLfcUpgrade.Lfc `
+    -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true -RecoveryClear $true
+Assert-Test -Condition ([string]$preLfcDisposition.Disposition -eq 'REPAIRABLE_SAME_MODE') `
+    -Message 'A pre-LFC release with an exact Intel factory LFC baseline was not upgradeable.'
+$preLfcUpgrade.Lfc.CurrentState.LowFpsSolutionEnabled = $false
+Assert-Throws -Operation {
+    [void](Get-ClawLabInstallDispositionFromState -RequestedAction Install30 `
+            -Vrr $preLfcUpgrade.Vrr -Lfc $preLfcUpgrade.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true `
+            -RecoveryClear $true)
+} -ExpectedMessage 'CLAWLAB_RESTORE_REQUIRED_BEFORE_INSTALL'
+
+$unknownLegacy = New-TestRepairState -Action Install30 -Guard OLDER_VERSION_RESTORE_REQUIRED
+$unknownLegacy.Vrr.SameProfileUpgradeIdentity = 'VERIFIED_SAME_PROFILE_UPGRADE'
+$unknownLegacy.Vrr.SameProfileUpgradeSourceVersion = '2.9.9'
+$unknownLegacy.Vrr.SameProfileUpgradeModeCandidate = 'CLAWLAB_30_120'
+Assert-Throws -Operation {
+    [void](Get-ClawLabInstallDispositionFromState -RequestedAction Install30 `
+            -Vrr $unknownLegacy.Vrr -Lfc $unknownLegacy.Lfc `
+            -VrrOriginalBackupVerified $true -TrialArtifactsAbsent $true `
+            -RecoveryClear $true)
+} -ExpectedMessage 'CLAWLAB_RESTORE_REQUIRED_BEFORE_INSTALL'
 
 $missingPersistence30 = New-TestRepairState -Action Install30 `
     -VrrStartupReapply TASK_WITHOUT_FILES -LfcStartupPersistence ORPHANED_PAYLOAD
@@ -809,9 +995,10 @@ try {
     $stableCustom30Hash = '14CDDC390CF69367C4B6821A46728518200446A33F708A1A87CA673B68B66918'
     $verifiedVrrBackup = [pscustomobject][ordered]@{
         SchemaVersion = 2
-        FixVersion = '2.3.0'
+        FixVersion = '3.0.0'
         BaselinePolicy = 'INTEL_STANDARD_BASELINE'
         PanelKey = 'CLAW_8_AI_PLUS'
+        PanelName = 'PN8007QB1-2'
         PhysicalEdidSha256 = $backupHash
         EdidOverrideStateAtSave = 'NONE'
         ProfileId = 2
@@ -826,6 +1013,7 @@ try {
         OriginalProfileSaved = $true
         BackupPath = $paths.VrrBackup
         PanelId = 'CSW0801'
+        ActiveEdidSha256 = $stableCustom30Hash
     }
     # A stable 30-120 repair reports the active custom EDID here, while the
     # original VRR backup is intentionally bound to the pinned physical EDID.
@@ -838,7 +1026,7 @@ try {
     Assert-Test -Condition (-not (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
                 -Vrr $backupVrrStatus -Lfc $backupLfcStatus)) `
         -Message 'A VRR original backup from another release identity was accepted for repair.'
-    $verifiedVrrBackup.FixVersion = '2.3.0'
+    $verifiedVrrBackup.FixVersion = '3.0.0'
     $verifiedVrrBackup.PhysicalEdidSha256 = '3518AB4456669D12A7B8D254F63005EAE143C784DCE02EC56C3753C41A664CA1'
     Write-ClawLabJsonAtomic -LiteralPath $paths.VrrBackup -Value $verifiedVrrBackup
     Assert-Test -Condition (-not (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
@@ -855,6 +1043,48 @@ try {
     Assert-Test -Condition (-not (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
                 -Vrr $backupVrrStatus -Lfc $backupLfcStatus)) `
         -Message 'A VRR original backup was accepted with an unknown active EDID.'
+
+    $experimental180Hash = '279EA02FF5AEB3FA474235ECFCD3119AE7845A969C2F6BB7A63866CC3151EF62'
+    $backupVrrStatus.ActiveEdidSha256 = $experimental180Hash
+    $backupLfcStatus.PanelEdidSha256 = $experimental180Hash
+    Assert-Test -Condition (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
+            -Vrr $backupVrrStatus -Lfc $backupLfcStatus) `
+        -Message 'An exact confirmed experimental active EDID was not accepted with its physical original backup.'
+
+    $backupVrrStatus.ActiveEdidSha256 = $stableCustom30Hash
+    $backupLfcStatus.PanelEdidSha256 = $stableCustom30Hash
+    $legacyVrrBackup = [pscustomobject][ordered]@{
+        SchemaVersion = 1
+        FixVersion = '1.0.2'
+        SavedAt = (Get-Date).ToString('o')
+        PanelInstanceName = 'DISPLAY\CSW0801\TEST'
+        PanelName = 'PN8007QB1-2'
+        IntelDriverVersion = '32.0.101.8974'
+        ProfileId = 2
+        ProfileName = 'EXCELLENT'
+        MinRefreshRateInHz = 48
+        MaxRefreshRateInHz = 120
+        MaxFrameTimeIncreaseInUs = 8333
+        MaxFrameTimeDecreaseInUs = 8333
+    }
+    Write-ClawLabJsonAtomic -LiteralPath $paths.VrrBackup -Value $legacyVrrBackup
+    Assert-Test -Condition (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
+            -Vrr $backupVrrStatus -Lfc $backupLfcStatus `
+            -AcceptedFixVersions @('3.0.0', '1.0.2')) `
+        -Message 'A known schema-1 physical backup was not accepted for a proved same-profile upgrade.'
+    $legacyVrrBackup.PanelName = 'ANOTHER_PANEL'
+    Write-ClawLabJsonAtomic -LiteralPath $paths.VrrBackup -Value $legacyVrrBackup
+    Assert-Test -Condition (-not (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
+                -Vrr $backupVrrStatus -Lfc $backupLfcStatus `
+                -AcceptedFixVersions @('3.0.0', '1.0.2'))) `
+        -Message 'A schema-1 backup naming another panel was accepted.'
+    $legacyVrrBackup.PanelName = 'PN8007QB1-2'
+    $legacyVrrBackup.FixVersion = '9.9.9'
+    Write-ClawLabJsonAtomic -LiteralPath $paths.VrrBackup -Value $legacyVrrBackup
+    Assert-Test -Condition (-not (Test-ClawLabVrrOriginalBackupVerified -Paths $paths `
+                -Vrr $backupVrrStatus -Lfc $backupLfcStatus `
+                -AcceptedFixVersions @('3.0.0', '1.0.2'))) `
+        -Message 'An unknown historical backup version was accepted.'
     [IO.File]::Delete($paths.VrrBackup)
 
     $journal = New-ClawLabTransactionJournal -RequestedAction Install30 -Identity $identity `
@@ -918,7 +1148,7 @@ try {
     }
 
     $paths.ProtectedRuntimeBaseRoot = Join-Path $temporaryRoot 'ProtectedRuntimeBase'
-    $paths.ProtectedRuntimeRoot = Join-Path $paths.ProtectedRuntimeBaseRoot '2.3.0'
+    $paths.ProtectedRuntimeRoot = Join-Path $paths.ProtectedRuntimeBaseRoot '3.0.0'
     Assert-Test -Condition (@(Get-ClawLabRemainingManagedArtifacts -Paths $paths).Count -eq 0) `
         -Message 'An empty temporary state unexpectedly reported managed artifacts.'
     [IO.Directory]::CreateDirectory((Split-Path -Parent $paths.VrrManaged)) | Out-Null

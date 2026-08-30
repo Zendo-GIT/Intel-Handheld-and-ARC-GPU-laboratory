@@ -1,0 +1,225 @@
+name: ClawLab VRR signed release
+
+on:
+  push:
+    tags:
+      - "claw-vrr-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "ClawLab VRR version (test signing only)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-sign-attest:
+    if: >-
+      vars.SIGNPATH_ENABLED == 'true' &&
+      github.repository == 'Zendo-GIT/Intel-Handheld-and-ARC-GPU-laboratory'
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Check out the trusted source revision
+        # actions/checkout v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Validate version, origin and signing policy
+        id: release
+        shell: pwsh
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
+          RELEASE_POLICY: ${{ vars.SIGNPATH_RELEASE_POLICY_SLUG }}
+          TEST_POLICY: ${{ vars.SIGNPATH_TEST_POLICY_SLUG }}
+          TEST_EXPECTED_SIGNER: ${{ vars.SIGNPATH_TEST_EXPECTED_SIGNER }}
+          TEST_CERTIFICATE_THUMBPRINT: ${{ vars.SIGNPATH_TEST_CERTIFICATE_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              if ($env:GITHUB_REF_NAME -notmatch '^claw-vrr-v(\d+\.\d+\.\d+)$') {
+                  throw "Invalid ClawLab VRR release tag: $env:GITHUB_REF_NAME"
+              }
+              $version = $Matches[1]
+              $policy = $env:RELEASE_POLICY
+              $contained = @(git branch -r --contains HEAD)
+              if (-not ($contained -match 'origin/(master|main)')) {
+                  throw 'A release-signing tag must identify a commit reachable from master or main.'
+              }
+              $releaseSigning = 'true'
+              $expectedSigner = 'SignPath Foundation'
+              $expectedThumbprint = ''
+          }
+          else {
+              $version = $env:MANUAL_VERSION
+              if ($version -notmatch '^\d+\.\d+\.\d+$') {
+                  throw "Invalid manual test-signing version: $version"
+              }
+              $policy = $env:TEST_POLICY
+              $releaseSigning = 'false'
+              $expectedSigner = $env:TEST_EXPECTED_SIGNER
+              $expectedThumbprint = $env:TEST_CERTIFICATE_THUMBPRINT
+          }
+          if ($policy -notmatch '^[A-Za-z0-9._-]{1,100}$') {
+              throw 'The selected SignPath signing-policy slug is missing or invalid.'
+          }
+          if ($expectedSigner -notmatch '^[A-Za-z0-9 .,''()&+_-]{1,128}$') {
+              throw 'The expected certificate signer for the selected policy is missing or invalid.'
+          }
+          if ($releaseSigning -eq 'false' -and
+              $expectedThumbprint -notmatch '^[a-fA-F0-9]{40}$') {
+              throw 'SIGNPATH_TEST_CERTIFICATE_THUMBPRINT must be the complete SHA-1 certificate thumbprint.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "policy=$policy" >> $env:GITHUB_OUTPUT
+          "release_signing=$releaseSigning" >> $env:GITHUB_OUTPUT
+          "expected_signer=$expectedSigner" >> $env:GITHUB_OUTPUT
+          "expected_thumbprint=$expectedThumbprint" >> $env:GITHUB_OUTPUT
+
+      - name: Install and verify the pinned deterministic compiler
+        shell: pwsh
+        run: >-
+          ./signing/SignPath-ClawLab/scripts/Install-PinnedRoslyn.ps1
+
+      - name: Build and validate the unsigned signing bundle
+        shell: pwsh
+        run: |
+          ./signing/SignPath-ClawLab/scripts/Prepare-SignPathBundle.ps1 `
+            -Version '${{ steps.release.outputs.version }}' `
+            -OutputDirectory '${{ runner.temp }}\clawlab-signing\unsigned'
+
+      - name: Summarize the trusted signing input
+        shell: pwsh
+        run: |
+          $request = Get-Content `
+            -LiteralPath '${{ runner.temp }}\clawlab-signing\unsigned\SIGNING_REQUEST.json' `
+            -Raw | ConvertFrom-Json
+          @(
+            '### ClawLab SignPath request',
+            "- Version: ``$($request.Version)``",
+            "- Unsigned bundle SHA-256: ``$($request.BundleSha256)``",
+            "- Signing scope: $($request.PeFilesToSign) EXE / $($request.PowerShellFilesToSign) PS1 / $($request.WindowsScriptFilesToSign) VBS",
+            "- Policy: ``${{ steps.release.outputs.policy }}``",
+            "- Production release: ``${{ steps.release.outputs.release_signing }}``"
+          ) >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the exact unsigned SignPath input
+        id: unsigned
+        # actions/upload-artifact v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: clawlab-vrr-${{ steps.release.outputs.version }}-unsigned
+          path: ${{ runner.temp }}\clawlab-signing\unsigned\ClawLab-VRR-Signing-Bundle.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Submit the trusted build to SignPath
+        # signpath/github-action-submit-signing-request v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ steps.release.outputs.policy }}
+          artifact-configuration-slug: clawlab-vrr-release
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.release.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}\clawlab-signing\signed
+
+      - name: Verify test-certificate signatures without creating a release
+        if: steps.release.outputs.release_signing == 'false'
+        shell: pwsh
+        env:
+          EXPECTED_SIGNER: ${{ steps.release.outputs.expected_signer }}
+          EXPECTED_THUMBPRINT: ${{ steps.release.outputs.expected_thumbprint }}
+        run: |
+          $bundles = @(Get-ChildItem `
+              -LiteralPath '${{ runner.temp }}\clawlab-signing\signed' `
+              -Recurse -File -Filter 'ClawLab-VRR-Signing-Bundle.zip')
+          if ($bundles.Count -ne 1) {
+              throw "Expected exactly one test-signed bundle; found $($bundles.Count)."
+          }
+          ./signing/SignPath-ClawLab/scripts/Verify-SignPathTestBundle.ps1 `
+            -SignedBundlePath $bundles[0].FullName `
+            -Version '${{ steps.release.outputs.version }}' `
+            -ExpectedSigner $env:EXPECTED_SIGNER `
+            -ExpectedThumbprint $env:EXPECTED_THUMBPRINT `
+            -OutputDirectory '${{ runner.temp }}\clawlab-signing\test-verification'
+
+      - name: Upload the non-distributable test-signing result
+        if: steps.release.outputs.release_signing == 'false'
+        # actions/upload-artifact v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: clawlab-vrr-${{ steps.release.outputs.version }}-test-signed-NOT-FOR-DISTRIBUTION
+          path: |
+            ${{ runner.temp }}\clawlab-signing\signed\**\ClawLab-VRR-Signing-Bundle.zip
+            ${{ runner.temp }}\clawlab-signing\test-verification\TEST_SIGNATURE_VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify release-certificate signatures and finalize the release package
+        if: steps.release.outputs.release_signing == 'true'
+        shell: pwsh
+        env:
+          EXPECTED_SIGNER: ${{ steps.release.outputs.expected_signer }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundles = @(Get-ChildItem `
+              -LiteralPath '${{ runner.temp }}\clawlab-signing\signed' `
+              -Recurse -File -Filter 'ClawLab-VRR-Signing-Bundle.zip')
+          if ($bundles.Count -ne 1) {
+              throw "Expected exactly one signed bundle; found $($bundles.Count)."
+          }
+          ./signing/SignPath-ClawLab/scripts/Finalize-SignPathRelease.ps1 `
+            -SignedBundlePath $bundles[0].FullName `
+            -Version '${{ steps.release.outputs.version }}' `
+            -ExpectedSigner $env:EXPECTED_SIGNER `
+            -OutputDirectory '${{ runner.temp }}\clawlab-signing\final'
+
+      - name: Create GitHub build-provenance attestations
+        if: steps.release.outputs.release_signing == 'true'
+        # actions/attest v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            ${{ runner.temp }}\clawlab-signing\final\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip
+            ${{ runner.temp }}\clawlab-signing\final\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip.sha256.txt
+
+      - name: Upload the signed and attested release result
+        if: steps.release.outputs.release_signing == 'true'
+        # actions/upload-artifact v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: clawlab-vrr-${{ steps.release.outputs.version }}-signed
+          path: |
+            ${{ runner.temp }}\clawlab-signing\final\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip
+            ${{ runner.temp }}\clawlab-signing\final\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip.sha256.txt
+            ${{ runner.temp }}\clawlab-signing\final\SIGNATURE_VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload assets to an existing GitHub release
+        if: >-
+          steps.release.outputs.release_signing == 'true' &&
+          vars.CLAWLAB_PUBLISH_SIGNED_RELEASE == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $root = '${{ runner.temp }}\clawlab-signing\final'
+          gh release upload "$env:GITHUB_REF_NAME" `
+            "$root\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip" `
+            "$root\MSI-Claw-Intel-VRR-Range-Fix-${{ steps.release.outputs.version }}.zip.sha256.txt" `
+            --clobber

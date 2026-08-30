@@ -1,5 +1,94 @@
 # Changelog
 
+## 3.0.0 — 2026-08-23
+
+- Added the full localized support workflow at
+  `RUN_FULL_SUPPORT_DIAGNOSTIC.bat`: mandatory privacy/support acknowledgements,
+  Windows-origin questionnaire, exact custom-build/tool/preset documentation,
+  incident reproduction and targeted read-only measurements.
+- Made that questionnaire context-sensitive: official source labels are
+  automatic, impossible or irrelevant follow-ups are omitted, CRU/conflict
+  branches follow prior answers, and single-choice keys no longer need Enter.
+- Made the tools-ever-used list authoritative, removing the duplicate CRU
+  history question when CRU was not selected while retaining the conditional
+  `reset-all.exe` and restart follow-up when it was selected.
+- Added automatic support classification for official Windows, technically
+  documented custom Windows, undocumented or contradictory custom Windows,
+  conflicting VRR/EDID tools, incomplete collection and privacy failures.
+- Added offline whitelist-based system diagnostics for relevant Windows
+  policies, services and ACLs, known modification tools, Intel GPU/panel/EDID
+  state, ClawLab health, tasks, recovery records and restart state. No general
+  software inventory or personal-file scan is performed.
+- Added trust-verified pending-operation classification: a sole signed,
+  byte-identical Microsoft Gaming Services proxy cleanup is informational,
+  while any unverified/additional operation or Windows servicing marker keeps
+  the actionable restart warning. Raw operation paths are never exported.
+- Added local anonymization with the `CLAW_<MODEL>_1` PC alias scheme,
+  `USER_1`, path tokens and run-local SID/GUID aliases, plus e-mail, IP, MAC and
+  product-key redaction. A fail-closed leak scan must pass before ZIP creation.
+- Made identity redaction property-aware and token-boundary-safe so a short OEM
+  computer name cannot corrupt stable MSI enums, source labels or tool names.
+- Preserved exact dotted application versions as unambiguous `VERSION_...`
+  diagnostic tokens instead of falsely redacting them as IPv4 addresses;
+  genuine IP fields and text patterns remain excluded or redacted.
+- Added a privacy report, consistency report, support summary and SHA-256
+  manifest. Reports remain local until the user previews them and explicitly
+  creates/shares the ZIP; ClawLab performs no telemetry or automatic upload.
+- Added translated diagnostic and installer support-policy text to all 34
+  ClawLab languages. Technical JSON fields remain English for comparable
+  support analysis.
+- Added public support, privacy and full-diagnostic documentation plus a
+  dedicated GitHub support-diagnostic issue form.
+- Added cross-shell regression coverage for every eligibility state, custom
+  Windows contradictions, ACL conflicts, machine aliases, nested data, privacy
+  canaries, offline-only guarantees and end-to-end report generation.
+- Removed the cursor helper's unreliable 30-second Explorer-shell gate. It now
+  waits only for DWM for at most 1.5 seconds, starts a 60-second autonomous
+  warm-up without a mouse, observes foreground/focus events, and ignores hidden
+  mouse packets that previously could cancel startup activity.
+- Added an event-driven foreground Steam hold. While the real foreground window
+  belongs to `steam.exe` or `steamwebhelper.exe`, the 2×2 desktop surface remains
+  active instead of allowing idle Steam/Big Picture to oscillate between the
+  VRR floor and ceiling. The hold ends when another application or game takes
+  foreground and performs no background process polling or game inspection.
+- Suppressed non-Steam foreground/focus wakes while the system cursor is hidden.
+  Controller-only focus changes remain counted in runtime diagnostics but no
+  longer create repeated helper-driven VRR floor/ceiling transitions or subtle
+  brightness flicker in Windows and launched games.
+- Replaced current-VBlank-coupled native presentation with DXGI
+  `Present(0, 0)` plus a private high-resolution waitable-timer pacer. It reads
+  the exact managed profile maximum (120/144/165/180/192 Hz), preventing the
+  helper from slowing itself to the VRR floor. Runtime schema 5 verifies target,
+  source, backend, sync interval, Steam hold and hidden-focus suppression.
+- Added a PresentMon-verified presentation-scope contract. The helper now
+  reports that it covers DWM-composed desktop surfaces and never attempts to
+  override application-owned Independent Flip/MPO swap chains. Reference Steam
+  startup traces prove the helper is active first at about 119.5 Hz; Steam's
+  initial CEF surface can remain near 60 Hz for roughly six seconds before its
+  final 116–120 Hz composed surface appears.
+- Fixed `UPDATE_CURSOR_REFRESH_ENGINE.bat` dereferencing an install-only
+  disposition before reaching its maintenance branch. Cursor-engine-only
+  updates now complete without changing VRR, EDID or Intel LFC state.
+- Added fail-closed same-profile migration from recognized ClawLab releases
+  from 1.0.0 through 2.3.0, including an exact fully confirmed experimental
+  profile when its source release shipped that mode. Historical managed,
+  original-profile and custom-EDID schemas are independently verified and
+  converted; original Intel values are preserved. Pre-managed and pre-LFC
+  releases require exact active-profile and untouched-factory-LFC proof.
+  Cross-profile and pending/unconfirmed/failed trial states require Restore.
+- Stable installation/repair and startup now explicitly select Windows 120 Hz;
+  confirmed experimental profiles select their exact 144/165/180/192 Hz maximum.
+- Binds the independently read active registry EDID hash to every live status
+  object before same-profile migration is evaluated, preventing a missing
+  `ReportedEdidSha256` property from stopping an otherwise valid update.
+- Added explicit Special K/LFC interpretation to diagnostics and documentation.
+  Its `LFC xN` label is a VBlank-to-mean-FPS ratio heuristic, not direct Intel
+  flag readback; an x2 report at 33 FPS now requires a controlled 32–35 FPS
+  Special-K-off/on comparison before any LFC code change is considered.
+- Preserved transactional recovery, exact EDID validation and anti-cheat-safe
+  global display behavior. Stable profiles remain 30–120 and official 48–120;
+  Intel LFC remains 2.0.7.
+
 ## 2.3.0 — 2026-08-22
 
 - Adds a strict MSI Claw A1M / Claw 7 AI+ first-install fallback for the exact

@@ -1,0 +1,8 @@
+# Signing and release trust boundary. Keep these paths under the maintainer's review.
+/.github/workflows/clawlab-vrr-signpath-release.yml @Zendo-GIT
+/.signpath/ @Zendo-GIT
+/signing/SignPath-ClawLab/ @Zendo-GIT
+/CODE_SIGNING_POLICY.md @Zendo-GIT
+/SECURITY.md @Zendo-GIT
+/utilities/msi-claw-8-intel-vrr-range-fix/tools/Build-Release.ps1 @Zendo-GIT
+/utilities/msi-claw-8-intel-vrr-range-fix/tools/CursorRefreshHelper/ @Zendo-GIT

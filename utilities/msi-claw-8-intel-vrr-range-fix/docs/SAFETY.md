@@ -83,23 +83,29 @@ safe and preserves the recovery evidence for Diagnostics and Recovery.
 No direct profile switching is permitted. This applies to all models and to
 every stable or experimental combination. A different requested mode is refused
 until `RECOVERY\RESTORE_ORIGINAL_VRR.bat` completes successfully and Windows
-restarts. Only an exact same **stable** profile can enter the 2.3.0 public
-repair path. Its pre-existing original backups are never consumed by automatic
-rollback. A confirmed experimental profile must be restored before any new
-guarded trial, including a trial at the same range.
+restarts. An exact same stable or fully confirmed experimental profile can enter
+the 3.0.0 public migration/repair path when its source release shipped that exact
+mode. Its pre-existing original backups are never consumed by automatic rollback.
+A pending, unconfirmed or failed experimental trial cannot enter this path.
 
-Same-stable repair additionally requires the exact panel, physical EDID,
-managed mode and both original backups to remain one identity. It may repair a
+Same-profile repair additionally requires the exact panel, physical/custom EDID,
+managed mode, Intel profile/range and both original backups to remain one
+identity. It may repair a
 narrowly recognized Intel driver reset or missing managed task/payload after an
 update. Unknown `CUSTOM`, wrong-range or wrong-identity drift is refused. A
 failed repair preserves the backups and requests Recovery.
 
-A managed 2.2.1-or-older installation is also refused, even when it uses the
-same range. Run the older release's `RECOVERY\RESTORE_ORIGINAL_VRR.bat`, finish
-the restart, extract 2.3.0 to a new folder and install the desired profile.
-Factory Reset is not required for this normal migration.
+A stable or confirmed experimental state from 1.0.0 through 2.3.0 may be
+upgraded without Restore only when the source release shipped the requested
+mode, the user requests that exact same profile and the coordinator and
+privileged core both verify its historical schema, active panel/EDID/profile and
+original backup. Schema-1 backups are converted only after exact catalog-panel
+proof. The two releases that predate a managed-mode record require the exact
+same active Intel profile, and releases that predate LFC require untouched Intel
+factory LFC flags. Unknown versions, mismatched ranges and incomplete evidence
+fail closed and require Restore. Factory Reset is not a normal migration step.
 
-If the older ZIP no longer exists, current 2.3.0 Recovery may use the retained
+If the older ZIP no longer exists, current 3.0.0 Recovery may use the retained
 legacy backup. An Intel Graphics Software Run entry changed by a later driver or
 application update is preserved only after a fresh canonical-path, Intel
 Authenticode and stable-file proof. Unknown or unsigned entries remain untouched
@@ -131,10 +137,16 @@ before backup, EDID, task or display cleanup.
 The core policy tests all ten managed modes (two stable plus eight experimental)
 against all ten desired modes for both panel families. Its expected matrix
 contains 20 same-mode recognitions and 180 cross-profile refusals, plus
-clean-state and restore-required checks. The public coordinator narrows this
-further: only the two stable same-profile cases can be repaired in place; every
-overclock rerun requires a verified restore, completed restart and fresh guarded
-trial.
+clean-state and restore-required checks. The public coordinator allows those
+same-mode cases only when every independent proof agrees. A fully confirmed
+experimental profile can be updated in place without repeating its guarded
+trial; a different mode or any pending/unconfirmed/failed trial requires a
+verified restore and completed restart.
+
+After a stable install/repair, Windows is independently verified at 120 Hz.
+After experimental confirmation and on subsequent sign-ins, Windows is verified
+at that profile's declared 144, 165, 180 or 192 Hz maximum. This selection does
+not widen the requested VRR range and never substitutes a lower Windows mode.
 
 ## Intel LFC backup
 
@@ -200,21 +212,29 @@ does not silently delete, adopt, or whitelist that state.
 
 ## Cursor helper boundary
 
-The helper receives Windows Raw Input and presents through a non-activating 2×2
-native Win32/D3D11/DXGI surface only during its bounded startup interval or
-visible mouse activity. After 1.5 seconds of mouse inactivity it blocks on
-kernel events with no polling loop, presentations or timer-resolution request.
+The helper receives Windows Raw Input plus out-of-context foreground/focus
+events and presents through a non-activating 2×2 native Win32/D3D11/DXGI
+surface only during its bounded startup interval or relevant desktop activity.
+It waits at most 1.5 seconds for DWM, never requires an enabled mouse or classic
+Explorer shell, and ignores hidden mouse packets. Non-Steam focus events are
+also suppressed while the system cursor is hidden; the exact foreground Steam
+hold remains the controller-first exception. After 1.5 seconds without an
+eligible event it blocks on kernel events with no polling loop, presentations
+or timer-resolution request.
 Its dedicated task runs without elevation at `AboveNormal`; this only changes
 scheduling latency while the event-driven helper is awake and grants no extra
 privilege. Every active frame alternates two opaque black/near-black backbuffer
-values so DWM sees real content changes.
+values so DWM sees real content changes. DXGI sync interval 0 is privately paced
+to the verified managed profile maximum and never changes Windows or Intel
+display state.
 It does not modify VRR, EDID or LFC and does not inspect, inject into or hook
-games or controller-management applications.
+games, controller input or controller-management applications. WinEvent hooks
+observe only normal Windows foreground/focus notifications.
 
 Failure of native DXGI initialization falls back only to the previous WPF
 desktop engine. It never triggers display-profile restoration. The dedicated
 `UPDATE_CURSOR_REFRESH_ENGINE.bat` maintenance action first proves the existing
-2.3.0 profile is consistent, then updates only helper files and its logon task;
+3.0.0 profile is consistent, then updates only helper files and its logon task;
 it refuses profile drift without writing display state.
 
 ## Recovery rules

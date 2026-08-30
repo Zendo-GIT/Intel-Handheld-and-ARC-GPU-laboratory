@@ -180,7 +180,7 @@ function Test-ClawLabProfileTransitionAllowed {
         $CurrentState -in @('CONSISTENT', 'LEGACY_MATCHING_OVERRIDE')
 }
 
-function Get-ClawLabStableProfileRepairDisposition {
+function Get-ClawLabSameProfileRepairDisposition {
     param(
         [Parameter(Mandatory)][string]$CurrentMode,
         [Parameter(Mandatory)][string]$CurrentState,
@@ -197,17 +197,37 @@ function Get-ClawLabStableProfileRepairDisposition {
     # The core guard remains strict unless its caller supplies every independent
     # proof required by the transaction coordinator. This prevents a missing
     # task or payload from forcing users through Restore while still refusing
-    # cross-profile switches, experimental modes and incomplete recovery.
+    # cross-profile switches, unconfirmed trials and incomplete recovery.
+    # A confirmed experimental profile is repairable only when every proof
+    # below identifies that exact same mode and no guarded-trial artifact is
+    # left behind.
     $expectedOverride = switch ($DesiredMode) {
         'CLAWLAB_30_120' { 'CLAWLAB_30_120' }
         'OFFICIAL_48_120' { 'NONE' }
+        'CLAWLAB_48_144' { 'CLAWLAB_48_144' }
+        'CLAWLAB_48_165' { 'CLAWLAB_48_165' }
+        'CLAWLAB_48_180' { 'CLAWLAB_48_180' }
+        'CLAWLAB_48_192' { 'CLAWLAB_48_192' }
+        'CLAWLAB_30_144' { 'CLAWLAB_30_144' }
+        'CLAWLAB_30_165' { 'CLAWLAB_30_165' }
+        'CLAWLAB_30_180' { 'CLAWLAB_30_180' }
+        'CLAWLAB_30_192' { 'CLAWLAB_30_192' }
         default { $null }
     }
     if ([string]::IsNullOrWhiteSpace($expectedOverride)) {
         return 'RESTORE_REQUIRED'
     }
 
-    $repairableState = $CurrentState -in @('CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED')
+    # Historical states are accepted here only when the transaction coordinator
+    # has independently proved a known same-profile release, its original
+    # backup, exact panel/EDID identity and active driver state. The two earliest
+    # releases predate managed-mode.json, hence their legacy state names. The
+    # pure policy cannot grant any of those proofs by itself.
+    $repairableState = $CurrentState -in @(
+        'CONSISTENT', 'INCONSISTENT_RESTORE_REQUIRED',
+        'OLDER_VERSION_RESTORE_REQUIRED', 'LEGACY_MATCHING_OVERRIDE',
+        'RESTORE_REQUIRED'
+    )
     if ($CurrentMode -eq $DesiredMode -and
         $repairableState -and
         $CurrentOverrideState -eq $expectedOverride -and

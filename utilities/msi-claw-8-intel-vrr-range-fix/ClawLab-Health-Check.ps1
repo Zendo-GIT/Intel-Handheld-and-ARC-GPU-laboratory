@@ -306,10 +306,10 @@ $recommendedAction = switch ($overallHealth) {
     }
     default {
         if ($orphanedDefaultVrrShell) {
-            'A failed legacy restore left one owned ClawLab startup shell while fresh readback proves the exact Intel factory VRR/LFC state. Run RECOVERY\RESTORE_ORIGINAL_VRR.bat once from this corrected 2.3.0 package, accept UAC, restart Windows, then run CHECK_STATUS.bat. The bounded recovery removes only the stale ClawLab task and payloads; it does not write the display profile or EDID.'
+            'A failed legacy restore left one owned ClawLab startup shell while fresh readback proves the exact Intel factory VRR/LFC state. Run RECOVERY\RESTORE_ORIGINAL_VRR.bat once from this corrected 3.0.0 package, accept UAC, restart Windows, then run CHECK_STATUS.bat. The bounded recovery removes only the stale ClawLab task and payloads; it does not write the display profile or EDID.'
         }
         elseif ($transactionJournalPresent) {
-            'An interrupted VRR transaction journal is present. With version 2.3.0, rerun the desired installer: it will remove this journal only after independently verifying a completely clean VRR/LFC, task and protected-runtime state. If the installer still refuses, run Restore Original VRR; do not Factory Reset or delete ClawLab AppData.'
+            'An interrupted VRR transaction journal is present. With version 3.0.0, rerun the desired installer: it will remove this journal only after independently verifying a completely clean VRR/LFC, task and protected-runtime state. If the installer still refuses, run Restore Original VRR; do not Factory Reset or delete ClawLab AppData.'
         }
         elseif ($taskQueryFailed) {
             'Task Scheduler could not be queried. Restart Windows once, then run CHECK_STATUS.bat again. Do not Restore, Factory Reset, reinstall, or delete ClawLab AppData until the task query succeeds.'
